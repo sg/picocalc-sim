@@ -1182,6 +1182,10 @@ void wifi_tab()
 void devices_tab()
 {
     ImGui::SeparatorText("Now");
+    bool on = picocalc_sim_machine_running();
+    // A draining battery's level moves on its own, and the slider and Charging start from where it is.
+    if (on && picocalc_sim_opts.battery_life > 0)
+        picocalc_sim_opts.battery = southbridge_battery(picocalc_sim_picocalc.sb);
     if (ImGui::SliderInt("Battery", &picocalc_sim_opts.battery, 0, 100, "%d%%")) {
         set_battery();
         remember_int("battery", picocalc_sim_opts.battery);
@@ -1190,6 +1194,17 @@ void devices_tab()
         set_battery();
         remember_on("charging", picocalc_sim_opts.charging);
     }
+    int life = (int)picocalc_sim_opts.battery_life;
+    if (ImGui::InputInt("Battery life", &life, 10, 60)) {
+        picocalc_sim_opts.battery_life = life < 0 ? 0 : life;
+        if (on)
+            southbridge_set_battery_life(picocalc_sim_picocalc.sb, picocalc_sim_opts.battery_life);
+        remember_int("battery-life", (int)picocalc_sim_opts.battery_life);
+    }
+    tip("Emulated minutes a full battery lasts, and an empty one takes to charge; 0 keeps the level "
+        "where it is set");
+    note(picocalc_sim_opts.battery_life > 0 ? (picocalc_sim_opts.charging ? "Charging over time" : "Running down over time")
+                                            : "Stays where it is set");
     if (ImGui::SliderInt("Volume", &picocalc_sim_opts.volume, 0, 100, "%d%%"))
         remember_int("volume", picocalc_sim_opts.volume);
     if (ImGui::Checkbox("Mute", &picocalc_sim_opts.mute))

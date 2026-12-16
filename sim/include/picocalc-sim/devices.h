@@ -34,6 +34,11 @@ uint8_t southbridge_kbd_backlight(southbridge_t *sb);
 bool southbridge_caps_lock(southbridge_t *sb);
 bool southbridge_shift_held(southbridge_t *sb);
 void southbridge_set_battery(southbridge_t *sb, uint8_t percent, bool charging);
+// How many emulated minutes a full battery lasts, and an empty one takes to charge; 0 keeps the
+// level where it is set.
+void southbridge_set_battery_life(southbridge_t *sb, double minutes);
+// The level the controller reports now.
+uint8_t southbridge_battery(southbridge_t *sb);
 uint32_t southbridge_generation(southbridge_t *sb);
 void southbridge_destroy(southbridge_t *sb);
 

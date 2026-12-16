@@ -53,6 +53,8 @@ typedef struct picocalc_sim_options {
     double timeout_s;
     int battery;
     bool charging;
+    // Emulated minutes a full battery lasts, and an empty one takes to charge; 0 keeps it as set.
+    double battery_life;
     bool no_wifi;
     // A host on the far end of the board's USB cable, and a terminal on the device's serial port.
     bool usb;

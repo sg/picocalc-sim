@@ -45,6 +45,9 @@ static void usage(const char *argv0)
            "      --console          print what the firmware sends on UART0\n"
            "      --battery PCT      battery level the keyboard controller reports (default 85)\n"
            "      --charging         report the battery as charging\n"
+           "      --battery-life MINUTES\n"
+           "                         emulated minutes a full battery lasts, and an empty one takes to\n"
+           "                         charge (default 0: the level stays where it is set)\n"
            "      --screenshot-dir D where F11 saves screenshots (default .)\n"
            "      --volume PCT       loudness of the sound in the window (default 50)\n"
            "      --mute             no sound in the window\n"
@@ -138,6 +141,7 @@ int main(int argc, char **argv)
         OPT_UART0_TCP,
         OPT_UART1_TCP,
         OPT_WATCH,
+        OPT_BATTERY_LIFE,
         OPT_VOLUME,
         OPT_MUTE,
         OPT_WAV,
@@ -174,6 +178,7 @@ int main(int argc, char **argv)
         {"uart0-tcp", required_argument, NULL, OPT_UART0_TCP},
         {"uart1-tcp", required_argument, NULL, OPT_UART1_TCP},
         {"watch", no_argument, NULL, OPT_WATCH},
+        {"battery-life", required_argument, NULL, OPT_BATTERY_LIFE},
         {"volume", required_argument, NULL, OPT_VOLUME},
         {"mute", no_argument, NULL, OPT_MUTE},
         {"wav", required_argument, NULL, OPT_WAV},
@@ -245,6 +250,16 @@ int main(int argc, char **argv)
             picocalc_sim_opts.uart_tcp[opt - OPT_UART0_TCP] = optarg;
             break;
         case OPT_WATCH: picocalc_sim_opts.watch = true; break;
+        case OPT_BATTERY_LIFE: {
+            char *end;
+            double minutes = strtod(optarg, &end);
+            if (end == optarg || *end || minutes < 0) {
+                fprintf(stderr, "--battery-life takes a number of minutes, not '%s'\n", optarg);
+                return 2;
+            }
+            picocalc_sim_opts.battery_life = minutes;
+            break;
+        }
         case OPT_VOLUME: {
             int v = atoi(optarg);
             picocalc_sim_opts.volume = v < 0 ? 0 : v > 100 ? 100 : v;

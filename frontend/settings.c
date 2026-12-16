@@ -27,6 +27,7 @@ static const char *const known[] = {
     "board",   "rom",     "rp2350-rom", "flash", "card",         "fast",  "unthrottled", "trace",
     "console", "no-wifi", "wifi-ap",    "usb",   "terminal",     "usbip", "forward",     "battery",
     "charging", "volume", "mute",       "scale", "screenshot-dir", "uart0-tcp", "uart1-tcp", "watch",
+    "battery-life",
 };
 
 static bool is_known(const char *key)
@@ -171,6 +172,11 @@ static void apply(const char *key, const char *v)
         parse_int(key, v, 0, 100, &o->battery);
     else if (!strcmp(key, "charging"))
         parse_bool(key, v, &o->charging);
+    else if (!strcmp(key, "battery-life")) {
+        float minutes = (float)o->battery_life;
+        parse_float(key, v, 0, 100000, &minutes);
+        o->battery_life = minutes;
+    }
     else if (!strcmp(key, "volume"))
         parse_int(key, v, 0, 100, &o->volume);
     else if (!strcmp(key, "mute"))

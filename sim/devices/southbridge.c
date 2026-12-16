@@ -55,12 +55,25 @@ struct southbridge {
     bool lshift, rshift;
     held_key_t held[16];
     int nheld;
-    uint8_t battery;
+    // The level set at battery_at_us, and how far it moves each emulated microsecond, down or, while
+    // charging, up.
+    double battery;
+    uint64_t battery_at_us;
+    double battery_per_us;
     bool charging;
     uint64_t power_off_at_us;
     uint64_t reset_at_us;
     uint32_t generation;
 };
+
+// Worked out from emulated time when it is read, so a run that drains the battery stays the same
+// from one run to the next.
+static uint8_t battery_now(southbridge_t *sb)
+{
+    double moved = (double)(picocalc_sim_uptime_us() - sb->battery_at_us) * sb->battery_per_us;
+    double level = sb->battery + (sb->charging ? moved : -moved);
+    return (uint8_t)(level <= 0 ? 0 : level >= 100 ? 100 : level);
+}
 
 // What the keyboard controller sends for a key with Shift held. The keyboard has no keys of its
 // own for paging or Home/End/Insert, so the controller reports those for shifted arrows,
@@ -216,7 +229,7 @@ static void prepare_reply(southbridge_t *sb, uint8_t reg)
         sb->reply[1] = 0;
         break;
     case REG_BAT:
-        sb->reply[1] = (uint8_t)(sb->battery | (sb->charging ? 0x80 : 0));
+        sb->reply[1] = (uint8_t)(battery_now(sb) | (sb->charging ? 0x80 : 0));
         break;
     default:
         sb->reply[1] = reg < REG_COUNT ? sb->regs[reg] : 0;
@@ -328,9 +341,28 @@ void southbridge_set_battery(southbridge_t *sb, uint8_t percent, bool charging)
 {
     pthread_mutex_lock(&sb->lock);
     sb->battery = percent > 100 ? 100 : percent;
+    sb->battery_at_us = picocalc_sim_uptime_us();
     sb->charging = charging;
     sb->generation++;
     pthread_mutex_unlock(&sb->lock);
+}
+
+void southbridge_set_battery_life(southbridge_t *sb, double minutes)
+{
+    pthread_mutex_lock(&sb->lock);
+    // From the level it has reached, so the change does not move it.
+    sb->battery = battery_now(sb);
+    sb->battery_at_us = picocalc_sim_uptime_us();
+    sb->battery_per_us = minutes > 0 ? 100.0 / (minutes * 60e6) : 0;
+    pthread_mutex_unlock(&sb->lock);
+}
+
+uint8_t southbridge_battery(southbridge_t *sb)
+{
+    pthread_mutex_lock(&sb->lock);
+    uint8_t v = battery_now(sb);
+    pthread_mutex_unlock(&sb->lock);
+    return v;
 }
 
 uint32_t southbridge_generation(southbridge_t *sb)

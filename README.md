@@ -358,8 +358,8 @@ Settings, the Log, Keyboard and About open in windows of their own that stay abo
 beside it where the screen has room, so they are as big as they need to be at any scale. Settings
 has the board, the RP2040 and RP2350 boot ROMs, where the flash is kept, fast transfers, tracing,
 the radio, access points and port forwards, which take effect at the next restart, and throttling,
-the UART0 console, the UARTs' TCP servers, the USB cable, battery, sound and the screenshot folder,
-which take effect at once.
+the UART0 console, the UARTs' TCP servers, the USB cable, the battery and how long it lasts, sound
+and the screenshot folder, which take effect at once.
 Restart is the PicoCalc's power switch: each board's flash keeps what it holds (one board's flash is
 not another's, as if the Pico were swapped), and the UF2, `--erase-flash` and `--wav` from the
 command line apply only to the first start. If the machine cannot start (e.g., a missing boot ROM
@@ -385,12 +385,12 @@ scale = 3
 The keys are `board`, `rom`, `rp2350-rom` (`A4`, `A2`, `stand-in` or a file), `flash` (a file,
 `none` or `default`), `card` (an image or `none`), `fast`, `unthrottled`, `trace`, `console`,
 `no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `terminal` (`usb`, `uart0`, `uart1`
-or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `watch`, `battery`, `charging`, `volume`, `mute`,
-`scale` and `screenshot-dir`; switches take `on` or `off`. An option given on the command line wins
-for that run and is not written to the file unless it is then changed in the window; the board is
-the exception, as the one last run is always kept. picocalc-sim rewrites the file as settings
-change, keeping keys it does not know but not comments. Headless runs ignore it, so scripts and CI
-see only their own options.
+or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `watch`, `battery`, `charging`, `battery-life`,
+`volume`, `mute`, `scale` and `screenshot-dir`; switches take `on` or `off`. An option given on the
+command line wins for that run and is not written to the file unless it is then changed in the
+window; the board is the exception, as the one last run is always kept. picocalc-sim rewrites the
+file as settings change, keeping keys it does not know but not comments. Headless runs ignore it, so
+scripts and CI see only their own options.
 
 ### Options
 
@@ -406,6 +406,7 @@ see only their own options.
 | `--fast` | SPI, I2C and UART transfers complete instantly |
 | `--unthrottled` | run as fast as the host allows instead of at device speed |
 | `--battery PCT`, `--charging` | what the keyboard controller reports |
+| `--battery-life MINUTES` | emulated minutes a full battery lasts, and an empty one takes to charge; 0, the default, keeps the level where it is set |
 | `--scale N` | window scale, 1 to 8 in any step such as 1.5 (default 2) |
 | `--volume PCT` / `--mute` | loudness of the window's sound (default 50), or none |
 | `--wav FILE` | record the sound as a 48 kHz stereo WAV, in emulated time |
@@ -636,6 +637,10 @@ of events short, and the emulator crashed.
 
 `ci/flash-again-test.sh` starts `tests/resets`, has a script flash a copy of `tests/uart` cut short,
 which must be refused, and then the whole file, which must replace it.
+
+`tests/battery` prints the battery level the keyboard controller reports once a second, and
+`ci/battery-test.sh` checks that it holds still by default, runs down and charges at the rate
+`--battery-life` sets, stops at empty, and carries on from where it was across a restart.
 
 `tests/uart` checks that input sent to UART0 and UART1 by `tests/uart/uart.pcs` arrives a character
 time apart at 115200 and 9600 baud (`ci/uart-test.sh`). `ci/uart-tcp-test.sh` sends the same input
