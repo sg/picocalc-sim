@@ -948,6 +948,37 @@ void note(const char *text)
     ImGui::PopStyleColor();
 }
 
+// What each UART's TCP server field holds, and why what was last entered there was refused.
+std::string uart_tcp_edit[2], uart_tcp_why[2];
+
+void uart_tcp_field(int u)
+{
+    char label[32], key[16], status[200];
+    snprintf(label, sizeof(label), "UART%d on TCP", u);
+    snprintf(key, sizeof(key), "uart%d-tcp", u);
+    ImGui::InputTextWithHint(label, "off; a port such as 4000 for a terminal program", &uart_tcp_edit[u]);
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        const std::string &spec = uart_tcp_edit[u];
+        bool valid = spec.empty() || picocalc_sim_uart_tcp_parse(spec.c_str(), nullptr, nullptr);
+        char why[200] = "";
+        picocalc_sim_uart_tcp_open(u, spec.c_str(), why, sizeof(why));
+        uart_tcp_why[u] = valid ? "" : why;
+        if (valid)
+            remember(key, spec.empty() ? nullptr : spec.c_str());
+    }
+    tip("A TCP server for a terminal program, such as PuTTY (Raw) or Tera Term, as the far end of the "
+        "UART, as if a USB-serial adapter were on its pins: [ADDR:]PORT, 127.0.0.1 unless ADDR is given, "
+        "* for all interfaces. One program at a time can connect, and it stays connected while the "
+        "PicoCalc restarts.");
+    picocalc_sim_uart_tcp_status(u, status, sizeof(status));
+    if (!uart_tcp_why[u].empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1));
+        ImGui::TextWrapped("%s", uart_tcp_why[u].c_str());
+        ImGui::PopStyleColor();
+    } else if (*status)
+        note(status);
+}
+
 bool path_field(const char *label, const char *hint, std::string *path, int kind)
 {
     ImGui::PushID(label);
@@ -1038,6 +1069,8 @@ void machine_tab()
         remember_on("unthrottled", picocalc_sim_opts.unthrottled);
     if (ImGui::Checkbox("Print what the firmware sends on UART0", &picocalc_sim_opts.console))
         remember_on("console", picocalc_sim_opts.console);
+    uart_tcp_field(0);
+    uart_tcp_field(1);
     if (ImGui::Checkbox("USB cable plugged into emulated host", &picocalc_sim_opts.usb)) {
         picocalc_sim_usb_plug(picocalc_sim_opts.usb);
         remember_on("usb", picocalc_sim_opts.usb);
@@ -1574,6 +1607,9 @@ void ui_init(SDL_Window *w, SDL_Renderer *r)
     }
     if (picocalc_sim_opts.wav_path)
         store.wav = picocalc_sim_opts.wav_path;
+    for (int u = 0; u < 2; u++)
+        if (picocalc_sim_opts.uart_tcp[u])
+            uart_tcp_edit[u] = picocalc_sim_opts.uart_tcp[u];
 
     // The menu bar's height is only known from a frame laid out with the fonts.
     ImGui_ImplSDLRenderer3_NewFrame();

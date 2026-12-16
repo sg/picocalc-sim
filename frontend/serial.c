@@ -13,6 +13,7 @@
 #include <unistd.h>
 #endif
 
+#include "picocalc-sim/frontend.h"
 #include "picocalc-sim/sim.h"
 #include "terminal.h"
 
@@ -108,6 +109,7 @@ void picocalc_sim_uart_out(int uart, const uint8_t *data, size_t len)
 {
     if (uart == 0 || uart == 1)
         term_feed(term_port(PICOCALC_SIM_PORT_UART0 + uart), data, len);
+    picocalc_sim_uart_tcp_out(uart, data, len);
 }
 
 static void *reader(void *arg)

@@ -29,6 +29,16 @@ bool picocalc_sim_screenshot(const char *path, char *why, size_t whylen);
 // A timestamped PNG in the screenshot directory: path gets its full path, written or not.
 bool picocalc_sim_screenshot_auto(char *path, size_t pathlen, char *why, size_t whylen);
 
+// A TCP server at [ADDR:]PORT for a terminal program on UART0's or UART1's far end, in place of the
+// one it had, or none for NULL or ""; false, with why, if the spec is wrong or it cannot listen.
+bool picocalc_sim_uart_tcp_open(int uart, const char *spec, char *why, size_t whylen);
+// Whether spec is [ADDR:]PORT, with an IPv4 ADDR or *, and the address and port it gives.
+bool picocalc_sim_uart_tcp_parse(const char *spec, uint32_t *ip, uint16_t *port);
+// Where the UART's server listens and who is connected, or why it is not listening; "" if off.
+void picocalc_sim_uart_tcp_status(int uart, char *text, size_t len);
+// Passes what the firmware sent on the UART to its TCP client, if it has one.
+void picocalc_sim_uart_tcp_out(int uart, const uint8_t *data, size_t len);
+
 // Physical key presses on the PicoCalc keyboard, as a person would make them.
 void picocalc_sim_keys_press(uint8_t key);
 void picocalc_sim_keys_release(uint8_t key);

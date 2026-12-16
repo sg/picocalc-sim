@@ -65,6 +65,11 @@ static void usage(const char *argv0)
            "      --usbip [ADDR:]PORT\n"
            "                         --usb, exporting the device over USB/IP on PORT (127.0.0.1 unless\n"
            "                         ADDR is given; * for all interfaces), for `usbip attach -r HOST -b 1-1`\n"
+           "      --uart0-tcp [ADDR:]PORT, --uart1-tcp [ADDR:]PORT\n"
+           "                         a TCP server on PORT (127.0.0.1 unless ADDR is given; * for all\n"
+           "                         interfaces) for a terminal program, such as PuTTY or Tera Term, as\n"
+           "                         the far end of the UART: what it sends arrives at the UART's baud\n"
+           "                         rate, and it gets what the firmware sends\n"
            "      --trace            log faults, unknown ROM calls and bus errors\n"
            "\n"
            "In the window, the menus change these settings and restart the machine. F11 saves a\n"
@@ -127,6 +132,8 @@ int main(int argc, char **argv)
         OPT_USB_TERMINAL,
         OPT_TERMINAL,
         OPT_USBIP,
+        OPT_UART0_TCP,
+        OPT_UART1_TCP,
         OPT_VOLUME,
         OPT_MUTE,
         OPT_WAV,
@@ -160,6 +167,8 @@ int main(int argc, char **argv)
         {"usb-terminal", no_argument, NULL, OPT_USB_TERMINAL},
         {"terminal", required_argument, NULL, OPT_TERMINAL},
         {"usbip", required_argument, NULL, OPT_USBIP},
+        {"uart0-tcp", required_argument, NULL, OPT_UART0_TCP},
+        {"uart1-tcp", required_argument, NULL, OPT_UART1_TCP},
         {"volume", required_argument, NULL, OPT_VOLUME},
         {"mute", no_argument, NULL, OPT_MUTE},
         {"wav", required_argument, NULL, OPT_WAV},
@@ -222,6 +231,14 @@ int main(int argc, char **argv)
             picocalc_sim_opts.usbip = optarg;
             picocalc_sim_opts.usb = true;
             break;
+        case OPT_UART0_TCP:
+        case OPT_UART1_TCP:
+            if (!picocalc_sim_uart_tcp_parse(optarg, NULL, NULL)) {
+                fprintf(stderr, "--uart%d-tcp takes [ADDR:]PORT, not '%s'\n", opt - OPT_UART0_TCP, optarg);
+                return 2;
+            }
+            picocalc_sim_opts.uart_tcp[opt - OPT_UART0_TCP] = optarg;
+            break;
         case OPT_VOLUME: {
             int v = atoi(optarg);
             picocalc_sim_opts.volume = v < 0 ? 0 : v > 100 ? 100 : v;
@@ -253,6 +270,13 @@ int main(int argc, char **argv)
     if (!card && !no_card)
         card = default_card();
     picocalc_sim_opts.card_path = no_card ? NULL : card;
+
+    // Before the machine starts, so a client can connect in time to see the firmware's first output.
+    for (int u = 0; u < 2; u++) {
+        char why[200];
+        if (picocalc_sim_opts.uart_tcp[u])
+            picocalc_sim_uart_tcp_open(u, picocalc_sim_opts.uart_tcp[u], why, sizeof(why));
+    }
 
     // The window can show why the machine did not start, and has the settings to fix it.
     if (!picocalc_sim_machine_start() && !window)

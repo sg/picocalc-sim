@@ -61,6 +61,8 @@ typedef struct picocalc_sim_options {
     const char *usbip;
     // The port the window's terminal beside the LCD shows, or PICOCALC_SIM_PORT_NONE.
     int terminal;
+    // [ADDR:]PORT of a TCP server for each UART's far end, or NULL.
+    const char *uart_tcp[2];
     const char *wifi_aps[16];
     int wifi_ap_count;
     const char *forwards[16];

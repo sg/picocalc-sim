@@ -26,7 +26,7 @@ static char path[4096];
 static const char *const known[] = {
     "board",   "rom",     "rp2350-rom", "flash", "card",         "fast",  "unthrottled", "trace",
     "console", "no-wifi", "wifi-ap",    "usb",   "terminal",     "usbip", "forward",     "battery",
-    "charging", "volume", "mute",       "scale", "screenshot-dir",
+    "charging", "volume", "mute",       "scale", "screenshot-dir", "uart0-tcp", "uart1-tcp",
 };
 
 static bool is_known(const char *key)
@@ -179,6 +179,12 @@ static void apply(const char *key, const char *v)
         parse_float(key, v, 1, 8, &o->scale);
     else if (!strcmp(key, "screenshot-dir") && *v)
         o->screenshot_dir = copy(v);
+    else if ((!strcmp(key, "uart0-tcp") || !strcmp(key, "uart1-tcp")) && *v) {
+        if (picocalc_sim_uart_tcp_parse(v, NULL, NULL))
+            o->uart_tcp[key[4] - '0'] = copy(v);
+        else
+            picocalc_sim_log("%s: %s should be [ADDR:]PORT, not '%s'", path, key, v);
+    }
 }
 
 void picocalc_sim_settings_load(const char *const *cli, int ncli)

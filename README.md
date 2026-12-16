@@ -268,6 +268,21 @@ with the C escapes `usb send` takes.
 ./picocalc-sim --terminal uart0 PicoMite_PICORP2350_V6.00.02RC23.uf2
 ```
 
+`--uart0-tcp [ADDR:]PORT` and `--uart1-tcp [ADDR:]PORT`, or the UART0 on TCP and UART1 on TCP fields
+in Settings, put a TCP server on the far end of a UART in place of a USB-serial adapter, for a
+terminal program on this computer or another: PuTTY with the Raw connection type, Tera Term's TCP/IP
+with the Other service, or `nc`. It listens on 127.0.0.1 unless ADDR is given (`*` for all
+interfaces). What the program sends arrives at the UART's baud rate as typing in the terminal does,
+so the program's own XMODEM can move files, such as to PicoMite's XMODEM RECEIVE, and it gets what
+the firmware sends as well as the window's terminal does. One program at a time can connect, and it
+stays connected while the PicoCalc restarts or is switched off, as an adapter's cable would. The
+server sends raw bytes, with no Telnet negotiation.
+
+```sh
+./picocalc-sim --uart0-tcp 4000 PicoMite_PICORP2350_V6.00.02RC23.uf2
+nc 127.0.0.1 4000
+```
+
 ### Sound
 
 Sound is what the mainboard's audio circuit makes of GP26 (left) and GP27 (right): per its
@@ -335,8 +350,8 @@ Settings, the Log, Keyboard and About open in windows of their own that stay abo
 beside it where the screen has room, so they are as big as they need to be at any scale. Settings
 has the board, the RP2040 and RP2350 boot ROMs, where the flash is kept, fast transfers, tracing,
 the radio, access points and port forwards, which take effect at the next restart, and throttling,
-the UART0 console, the USB cable, battery, sound and the screenshot folder, which take effect at
-once.
+the UART0 console, the UARTs' TCP servers, the USB cable, battery, sound and the screenshot folder,
+which take effect at once.
 Restart is the PicoCalc's power switch: each board's flash keeps what it holds (one board's flash is
 not another's, as if the Pico were swapped), and the UF2, `--erase-flash` and `--wav` from the
 command line apply only to the first start. If the machine cannot start (e.g., a missing boot ROM
@@ -362,8 +377,8 @@ scale = 3
 The keys are `board`, `rom`, `rp2350-rom` (`A4`, `A2`, `stand-in` or a file), `flash` (a file,
 `none` or `default`), `card` (an image or `none`), `fast`, `unthrottled`, `trace`, `console`,
 `no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `terminal` (`usb`, `uart0`, `uart1`
-or `off`), `usbip`, `battery`,
-`charging`, `volume`, `mute`, `scale` and `screenshot-dir`; switches take `on` or `off`. An option
+or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `battery`, `charging`, `volume`, `mute`, `scale` and
+`screenshot-dir`; switches take `on` or `off`. An option
 given on the command line wins for that run and is not written to the file unless it is then changed
 in the window; the board is the exception, as the one last run is always kept. picocalc-sim rewrites
 the file as settings change, keeping keys it does not know but not comments. Headless runs ignore
@@ -393,6 +408,7 @@ it, so scripts and CI see only their own options.
 | `--terminal PORT` | in the window, a terminal beside the LCD on `usb`, `uart0` or `uart1` (see [UART](#uart)) |
 | `--usb-terminal` | `--terminal usb` |
 | `--usbip [ADDR:]PORT` | `--usb`, with the device exported over USB/IP for `usbip attach -r HOST -b 1-1` |
+| `--uart0-tcp [ADDR:]PORT` / `--uart1-tcp [ADDR:]PORT` | a TCP server on the UART's far end for a terminal program (see [UART](#uart)) |
 | `--trace` | log faults, unknown ROM calls and bus errors, and dump the cores on exit |
 
 ### Scripts and headless runs
@@ -609,7 +625,10 @@ frames still going out, and checks that a timer alarm queued after it still fire
 of events short, and the emulator crashed.
 
 `tests/uart` checks that input sent to UART0 and UART1 by `tests/uart/uart.pcs` arrives a character
-time apart at 115200 and 9600 baud (`ci/uart-test.sh`).
+time apart at 115200 and 9600 baud (`ci/uart-test.sh`). `ci/uart-tcp-test.sh` sends the same input
+from `ci/uart-tcp-client.py` through the UARTs' TCP servers, answering each line the firmware sends
+only once the line has left the pin, and checks that a second client is turned away and that a
+client can connect again after one leaves.
 
 ### Measuring the hardware
 
