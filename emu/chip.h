@@ -381,6 +381,23 @@ typedef struct {
 // The RP2350 clock generators, in register order.
 enum { CLK_GPOUT0, CLK_GPOUT1, CLK_GPOUT2, CLK_GPOUT3, CLK_REF, CLK_SYS, CLK_PERI, CLK_HSTX, CLK_USB, CLK_ADC };
 
+#define DEBUG_MAX_BREAKPOINTS 64
+
+// What a debugger connected to the GDB server has asked of the machine. It outlives the chip, as the
+// debugger's connection outlives a restart.
+typedef struct debug {
+    // While set, BKPT halts the core rather than raising a HardFault, as DHCSR.C_DEBUGEN makes it.
+    atomic_bool attached;
+    atomic_bool halt_req;
+    atomic_bool halt_after_reset; // vector catch, for the next reset only
+    // Nonzero while the machine is halted: the signal the stop is reported to the debugger with.
+    atomic_int halted;
+    int stop_core;
+    // Changed only while the machine is halted.
+    int nbp;
+    uint32_t bp[DEBUG_MAX_BREAKPOINTS];
+} debug_t;
+
 struct chip {
     cpu_t core[2];
     const board_info_t *board;
@@ -560,6 +577,7 @@ struct chip {
     bool trace;
     // The function names of the image last written, for messages; NULL when there are none.
     const struct elf_symbols *symbols;
+    debug_t *dbg;
 };
 
 extern chip_t *g_chip;
@@ -586,6 +604,8 @@ void bus_write(cpu_t *c, uint32_t addr, uint32_t v, int size);
 uint16_t bus_fetch16_slow(cpu_t *c, uint32_t addr);
 uint32_t sys_read(chip_t *m, uint32_t addr, int size, bool *ok);
 void sys_write(chip_t *m, uint32_t addr, uint32_t v, int size, bool *ok);
+uint32_t probe_read(cpu_t *c, uint32_t addr, int size, bool *ok);
+void probe_write(cpu_t *c, uint32_t addr, uint32_t v, int size, bool *ok);
 uint32_t xip_access(chip_t *m, uint32_t addr);
 
 // xip_access for the commonest case inline: a hit on the line used last in its set leaves the

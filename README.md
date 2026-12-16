@@ -301,6 +301,27 @@ server sends raw bytes, with no Telnet negotiation.
 nc 127.0.0.1 4000
 ```
 
+### GDB
+
+`--gdb [ADDR:]PORT`, or the GDB server field in Settings, puts a GDB server where a debug probe on
+the Pico's SWD pins, with OpenOCD behind it, would be. GDB built for Arm (`gdb-multiarch` or
+`arm-none-eabi-gdb`), or an IDE that runs it, connects with `target remote :PORT`, which halts both
+cores. The server listens on 127.0.0.1 unless ADDR is given (`*` for all interfaces). Each core is a
+thread, core 0 thread 1 and core 1 thread 2, and they halt and run together. Breakpoints, stepping,
+Ctrl+C, the registers (on the RP2350 the FPU's and the Secure and Non-secure stack pointers too),
+memory as the selected core sees it, its SIO and PPB included, and `load`, which writes an ELF file
+into flash, all work. `monitor reset halt` resets the chip as the reset button does and halts both
+cores at the boot ROM's first instruction, and `monitor reset` lets it run on. GDB shows the
+registers it read before a reset until `maintenance flush register-cache` (`flushregs` in older
+versions). While GDB is connected a BKPT instruction halts the core at the BKPT, as a probe does,
+rather than raising a HardFault; `set $pc = $pc + 2` moves past it. GDB stays connected while the
+PicoCalc restarts, and the menu bar says when GDB has the machine halted.
+
+```sh
+./picocalc-sim --gdb 3333 build/app.elf
+arm-none-eabi-gdb build/app.elf -ex "target remote :3333"
+```
+
 ### Sound
 
 Sound is what the mainboard's audio circuit makes of GP26 (left) and GP27 (right): per its
@@ -376,7 +397,7 @@ Settings, the Log, Keyboard and About open in windows of their own that stay abo
 beside it where the screen has room, so they are as big as they need to be at any scale. Settings
 has the board, the RP2040 and RP2350 boot ROMs, where the flash is kept, fast transfers, tracing,
 the radio, access points and port forwards, which take effect at the next restart, and throttling,
-the UART0 console, the UARTs' TCP servers, the USB cable, the battery and how long it lasts, sound
+the UART0 console, the UARTs' TCP servers, the GDB server, the USB cable, the battery and how long it lasts, sound
 and the screenshot folder, which take effect at once.
 Restart is the PicoCalc's power switch: each board's flash keeps what it holds (one board's flash is
 not another's, as if the Pico were swapped), and the UF2, `--erase-flash`, `--wav` and `--gif` from
@@ -403,7 +424,7 @@ scale = 3
 The keys are `board`, `rom`, `rp2350-rom` (`A4`, `A2`, `stand-in` or a file), `flash` (a file,
 `none` or `default`), `card` (an image or `none`), `fast`, `unthrottled`, `trace`, `console`,
 `no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `terminal` (`usb`, `uart0`, `uart1`
-or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `watch`, `battery`, `charging`, `battery-life`,
+or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `gdb`, `watch`, `battery`, `charging`, `battery-life`,
 `volume`, `mute`, `scale`, `screen-only`, `always-on-top` and `screenshot-dir`; switches take `on`
 or `off`. An option given on the command line wins for that run and is not written to the file
 unless it is then changed in the window; the board is the exception, as the one last run is always
@@ -440,6 +461,7 @@ comments. Headless runs ignore it, so scripts and CI see only their own options.
 | `--usb-terminal` | `--terminal usb` |
 | `--usbip [ADDR:]PORT` | `--usb`, with the device exported over USB/IP for `usbip attach -r HOST -b 1-1` |
 | `--uart0-tcp [ADDR:]PORT` / `--uart1-tcp [ADDR:]PORT` | a TCP server on the UART's far end for a terminal program (see [UART](#uart)) |
+| `--gdb [ADDR:]PORT` | a GDB server, as a debug probe on the Pico would give (see [GDB](#gdb)) |
 | `--trace` | log faults, unknown ROM calls and bus errors, and dump the cores on exit |
 
 ### Scripts and headless runs
@@ -663,6 +685,12 @@ which must be refused, and then the whole file, which must replace it.
 `ci/elf-test.sh` runs its ELF files, built for flash and for RAM, and checks that each starts, that
 the lockup is reported inside `stop_here`, and that the flash one reaches the same state as its UF2.
 
+`tests/gdb` counts in a loop until a debugger sets `release`, then prints it and stops at a BKPT.
+`ci/gdb-test.sh` runs it on the Pico 2 and the Pico with the GDB server on, and `ci/gdb-client.py`
+debugs it over the protocol as GDB would: halting on attach and on request, a breakpoint and a step,
+memory and registers through each core, the BKPT, programming flash, and a reset that halts in the
+boot ROM.
+
 `tests/battery` prints the battery level the keyboard controller reports once a second, and
 `ci/battery-test.sh` checks that it holds still by default, runs down and charges at the rate
 `--battery-life` sets, stops at empty, and carries on from where it was across a restart.
@@ -729,6 +757,10 @@ Not emulated yet, or not faithfully:
   RP2040. A RAM image the ROM jumps to straight after reset finds XIP not yet set up, and its
   flash reads give zeros; what a real RP2040 returns there is unverified.
 - **RISC-V** images for the RP2350 are not supported.
+- **GDB** has breakpoints but no watchpoints, and no semihosting. While GDB has the cores halted the
+  whole machine stands still, where on the chip only the timers and the watchdog pause for a
+  debugger and the other peripherals run on. A step never enters an interrupt handler: interrupts
+  that become due wait until the cores run again.
 - **Windows:** `picocalc-sim-mkcard.exe` reads host file names in the system code page, so files
   whose names are not plain ASCII may not copy.
 - Privilege matters only to ACCESSCTRL and TT: otherwise unprivileged code can do whatever

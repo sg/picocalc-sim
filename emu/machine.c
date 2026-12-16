@@ -12,6 +12,7 @@
 #include "picocalc-sim/devices.h"
 #include "picocalc-sim/net.h"
 #include "picocalc-sim/sim.h"
+#include "debug.h"
 #include "elf.h"
 #include "uf2.h"
 
@@ -23,6 +24,7 @@
 #define SLICE_PS (2 * PS_PER_MS)
 
 static chip_t chip;
+static debug_t dbg;
 static pthread_t thread;
 static pthread_mutex_t lock;
 static atomic_bool stop_flag;
@@ -370,6 +372,8 @@ bool picocalc_sim_flash_uf2(const char *path, char *err, size_t errlen)
 // ---------------------------------------------------------------------------------------------
 // Run loop
 
+static void debug_halt_all(int signal, int core);
+
 static void handle_requests(void)
 {
     pthread_mutex_lock(&chip.power_lock);
@@ -440,6 +444,8 @@ static void handle_requests(void)
             chip.boot_type = held ? 2 : 0;
         }
         chip_reset(&chip, true);
+        if (atomic_exchange(&dbg.halt_after_reset, false) && atomic_load(&dbg.attached))
+            debug_halt_all(5, 0);
         // A person holds BOOTSEL through the reset button and lets go once the board has started,
         // long after the ROM has looked at it, and before any reset the ROM itself then makes.
         if (button)
@@ -458,7 +464,8 @@ static void run_chunk(uint64_t target)
         }
         if (c->t < target)
             cpu_run(c, target);
-        if (c->state != CPU_RUN && c->t < target)
+        // A core halted by the debugger keeps its time, to go on from where it stopped.
+        if (c->state != CPU_RUN && c->state != CPU_HALT && c->t < target)
             c->t = target;
         if (c->t > m->now)
             m->now = c->t;
@@ -487,6 +494,32 @@ static void fire_events(void)
     }
 }
 
+// The machine halts as a whole: a sleeping core wakes, as entering Debug state ends a sleep.
+static void debug_halt_all(int signal, int core)
+{
+    for (int i = 0; i < 2; i++) {
+        cpu_t *c = &chip.core[i];
+        if (c->state == CPU_RUN || c->state == CPU_WFI || c->state == CPU_WFE)
+            c->state = CPU_HALT;
+    }
+    dbg.stop_core = core;
+    atomic_store(&dbg.halted, signal);
+}
+
+// Halts the machine once a core has stopped at a breakpoint or BKPT, or the debugger has asked it
+// to; returns whether it has.
+static bool debug_noticed(void)
+{
+    if (!atomic_load_explicit(&dbg.attached, memory_order_relaxed))
+        return false;
+    int core = chip.core[0].state == CPU_HALT ? 0 : chip.core[1].state == CPU_HALT ? 1 : -1;
+    if (core < 0 && !atomic_exchange(&dbg.halt_req, false))
+        return false;
+    // SIGTRAP for a breakpoint, SIGINT for the debugger's own request.
+    debug_halt_all(core >= 0 ? 5 : 2, core >= 0 ? core : dbg.stop_core);
+    return true;
+}
+
 static void run_slice(void)
 {
     chip_t *m = &chip;
@@ -501,6 +534,8 @@ static void run_slice(void)
             target = end;
         run_chunk(target);
         fire_events();
+        if (debug_noticed())
+            break;
         if (cores_idle()) {
             // Nothing runs until the next event, so emulated time can jump straight to it.
             uint64_t next = m->events ? m->events->when : end;
@@ -535,8 +570,10 @@ static void *machine_main(void *arg)
     pthread_mutex_lock(&lock);
     while (!atomic_load(&stop_flag)) {
         handle_requests();
+        if (!atomic_load(&dbg.halted))
+            debug_noticed();
         picocalc_sim_state_t s = atomic_load(&state);
-        if (s != PICOCALC_SIM_RUNNING) {
+        if (s != PICOCALC_SIM_RUNNING || atomic_load(&dbg.halted)) {
             // Time stands still here, but the UARTs would still have sent what was in their FIFOs.
             if (chip_ready)
                 pl011_tx_release(&chip, true);
@@ -703,6 +740,7 @@ static bool start(uf2_file_t *f)
     chip_init(&chip, b);
     chip_ready = true;
     chip.symbols = &symbols;
+    chip.dbg = &dbg;
     if (picocalc_sim_opts.usb)
         usbhost_init(&chip);
     chip.trace = picocalc_sim_opts.trace;
@@ -901,4 +939,245 @@ bool picocalc_sim_restart_requested(void)
 unsigned picocalc_sim_machine_starts(void)
 {
     return atomic_load(&starts);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Debugger
+
+bool debug_target(debug_target_t *t)
+{
+    picocalc_sim_machine_lock();
+    bool ok = chip_ready;
+    if (ok)
+        *t = (debug_target_t){chip.rp2040, chip.rp2040 ? 0x4000u : ROM_SIZE, chip.flash_size, chip.sram_size};
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
+void debug_attach(bool on)
+{
+    picocalc_sim_machine_lock();
+    atomic_store(&dbg.attached, on);
+    if (!on) {
+        dbg.nbp = 0;
+        atomic_store(&dbg.halt_req, false);
+    }
+    picocalc_sim_machine_unlock();
+    if (!on)
+        debug_resume();
+}
+
+void debug_request_halt(void)
+{
+    atomic_store(&dbg.halt_req, true);
+}
+
+int debug_halted(int *core)
+{
+    int signal = atomic_load(&dbg.halted);
+    if (core)
+        *core = dbg.stop_core;
+    return signal;
+}
+
+void debug_resume(void)
+{
+    picocalc_sim_machine_lock();
+    for (int i = 0; chip_ready && i < 2; i++) {
+        cpu_t *c = &chip.core[i];
+        if (c->state == CPU_HALT)
+            c->state = CPU_RUN;
+        // An interrupt may have become pending, or been unmasked by the debugger, while halted.
+        c->check_exc = true;
+        c->dbg_resumed = true;
+        c->dbg_resume_pc = c->r[15];
+    }
+    atomic_store(&dbg.halted, 0);
+    picocalc_sim_machine_unlock();
+}
+
+bool debug_step(int core)
+{
+    picocalc_sim_machine_lock();
+    bool ok = chip_ready && core >= 0 && core < 2 && atomic_load(&dbg.halted);
+    if (ok) {
+        cpu_t *c = &chip.core[core];
+        cpu_debug_step(c);
+        // Events due by the end of the instruction happen, as they would had the machine run on.
+        if (c->t > chip.now) {
+            chip.now = c->t;
+            fire_events();
+        }
+        dbg.stop_core = core;
+    }
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
+bool debug_read_reg(int core, int reg, uint32_t *v)
+{
+    picocalc_sim_machine_lock();
+    bool ok = chip_ready && core >= 0 && core < 2;
+    if (ok)
+        *v = cpu_debug_read(&chip.core[core], reg);
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
+bool debug_write_reg(int core, int reg, uint32_t v)
+{
+    picocalc_sim_machine_lock();
+    bool ok = chip_ready && core >= 0 && core < 2;
+    if (ok)
+        cpu_debug_write(&chip.core[core], reg, v);
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
+// The widest access the address and length allow, as a probe reads peripheral registers whole.
+static int access_size(uint32_t addr, size_t left)
+{
+    if (!(addr & 3) && left >= 4)
+        return 4;
+    if (!(addr & 1) && left >= 2)
+        return 2;
+    return 1;
+}
+
+size_t debug_read_mem(int core, uint32_t addr, uint8_t *buf, size_t len)
+{
+    picocalc_sim_machine_lock();
+    size_t done = 0;
+    while (chip_ready && core >= 0 && core < 2 && done < len) {
+        int size = access_size(addr + (uint32_t)done, len - done);
+        bool ok = true;
+        uint32_t v = probe_read(&chip.core[core], addr + (uint32_t)done, size, &ok);
+        if (!ok)
+            break;
+        for (int i = 0; i < size; i++)
+            buf[done + (size_t)i] = (uint8_t)(v >> (8 * i));
+        done += (size_t)size;
+    }
+    picocalc_sim_machine_unlock();
+    return done;
+}
+
+static bool in_flash(uint32_t addr)
+{
+    return addr >= XIP_BASE && addr < XIP_SRAM_BASE;
+}
+
+bool debug_write_mem(int core, uint32_t addr, const uint8_t *buf, size_t len)
+{
+    if (len && (in_flash(addr) || in_flash(addr + (uint32_t)len - 1)))
+        return false;
+    picocalc_sim_machine_lock();
+    bool ok = chip_ready && core >= 0 && core < 2;
+    for (size_t done = 0; ok && done < len;) {
+        int size = access_size(addr + (uint32_t)done, len - done);
+        uint32_t v = 0;
+        for (int i = 0; i < size; i++)
+            v |= (uint32_t)buf[done + (size_t)i] << (8 * i);
+        probe_write(&chip.core[core], addr + (uint32_t)done, v, size, &ok);
+        done += (size_t)size;
+    }
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
+// Flash offsets, as a probe programs the device behind the QSPI pins without ATRANS translation.
+static bool flash_range(uint32_t addr, size_t len, uint32_t *off)
+{
+    *off = addr - XIP_BASE;
+    return addr >= XIP_BASE && *off <= chip.flash_size && len <= chip.flash_size - *off;
+}
+
+bool debug_flash_erase(uint32_t addr, uint32_t len)
+{
+    picocalc_sim_machine_lock();
+    uint32_t off;
+    bool ok = chip_ready && flash_range(addr, len, &off) && !(off & 0xfff);
+    if (ok)
+        flash_erase(&chip, off, len);
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
+bool debug_flash_write(uint32_t addr, const uint8_t *buf, size_t len)
+{
+    picocalc_sim_machine_lock();
+    uint32_t off;
+    bool ok = chip_ready && flash_range(addr, len, &off);
+    if (ok)
+        flash_program(&chip, off, buf, (uint32_t)len);
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
+void debug_flash_done(void)
+{
+    picocalc_sim_machine_lock();
+    if (chip_ready) {
+        xip_flush(&chip);
+        flash_save();
+        // The debugger wrote an image of its own, whose names picocalc-sim does not have.
+        elf_symbols_free(&symbols);
+    }
+    picocalc_sim_machine_unlock();
+}
+
+bool debug_breakpoint(uint32_t addr, bool set)
+{
+    addr &= ~1u;
+    picocalc_sim_machine_lock();
+    int i = 0;
+    while (i < dbg.nbp && dbg.bp[i] != addr)
+        i++;
+    bool ok = true;
+    if (set && i == dbg.nbp) {
+        ok = dbg.nbp < DEBUG_MAX_BREAKPOINTS;
+        if (ok)
+            dbg.bp[dbg.nbp++] = addr;
+    } else if (!set && i < dbg.nbp) {
+        dbg.bp[i] = dbg.bp[--dbg.nbp];
+    }
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
+bool debug_reset(bool halt)
+{
+    if (!chip_ready)
+        return false;
+    atomic_store(&dbg.halt_after_reset, halt);
+    picocalc_sim_reboot("debugger");
+    // The machine's thread makes the reset with its lock held, so once it has taken the request
+    // the lock waits for the reset to finish.
+    for (int i = 0; i < 200 && atomic_load(&chip.req_any); i++)
+        picocalc_sim_sleep_ns(5 * 1000000ull);
+    picocalc_sim_machine_lock();
+    picocalc_sim_machine_unlock();
+    if (!halt)
+        debug_resume();
+    return true;
+}
+
+const char *debug_core_state(int core, char *buf, size_t len)
+{
+    picocalc_sim_machine_lock();
+    if (!chip_ready || core < 0 || core > 1) {
+        snprintf(buf, len, "not running");
+    } else {
+        const cpu_t *c = &chip.core[core];
+        char at[96];
+        snprintf(buf, len, "core %d, %s at %08x%s", core, cpu_state_name(c), c->r[15],
+                 elf_symbol_note(&symbols, c->r[15], at, sizeof(at)));
+    }
+    picocalc_sim_machine_unlock();
+    return buf;
+}
+
+bool picocalc_sim_debugger_halted(void)
+{
+    return atomic_load(&dbg.halted) != 0;
 }

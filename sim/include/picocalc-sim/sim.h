@@ -65,6 +65,8 @@ typedef struct picocalc_sim_options {
     int terminal;
     // [ADDR:]PORT of a TCP server for each UART's far end, or NULL.
     const char *uart_tcp[2];
+    // [ADDR:]PORT of the GDB server, or NULL.
+    const char *gdb;
     // In the window, flash the UF2 again whenever its file changes.
     bool watch;
     // The window shows the LCD alone, and stays above other windows.
@@ -163,6 +165,8 @@ bool picocalc_sim_restart_requested(void);
 // How many times the machine has started, so a thread that asked for a restart can wait for it.
 unsigned picocalc_sim_machine_starts(void);
 const char *picocalc_sim_board_name(void);
+// Whether a debugger on the GDB server has the machine halted.
+bool picocalc_sim_debugger_halted(void);
 
 typedef struct {
     const char *name;

@@ -49,6 +49,8 @@ enum {
     CPU_LOCKUP,
     // Held by the RCP, which stalls the coprocessor port until the core is reset.
     CPU_STALL,
+    // Halted by a debugger, which resumes it.
+    CPU_HALT,
 };
 
 #define MAX_EXC 96
@@ -128,6 +130,11 @@ struct cpu {
     int hle_state;
     uint32_t hle_val;
 
+    // Set when a debugger resumes the core, so that a breakpoint where it stands lets that
+    // instruction run rather than stopping it again at once.
+    bool dbg_resumed;
+    uint32_t dbg_resume_pc;
+
     chip_t *m;
 };
 
@@ -155,5 +162,31 @@ void cpu_undefined(cpu_t *c, uint32_t pc, uint32_t op);
 const char *cpu_state_name(const cpu_t *c);
 void cpu_dump(const cpu_t *c);
 void cpu_return_from_hle(cpu_t *c);
+
+// The registers a debugger reads and writes, after r0 to r12; the unsuffixed ones are those of the
+// security state the core is in.
+enum {
+    CPU_DREG_SP = 13,
+    CPU_DREG_LR,
+    CPU_DREG_PC,
+    CPU_DREG_XPSR,
+    CPU_DREG_MSP,
+    CPU_DREG_PSP,
+    CPU_DREG_PRIMASK,
+    CPU_DREG_BASEPRI,
+    CPU_DREG_FAULTMASK,
+    CPU_DREG_CONTROL,
+    CPU_DREG_MSP_NS,
+    CPU_DREG_PSP_NS,
+    CPU_DREG_MSP_S,
+    CPU_DREG_PSP_S,
+    CPU_DREG_FPSCR,
+    CPU_DREG_S0,
+};
+uint32_t cpu_debug_read(cpu_t *c, int reg);
+void cpu_debug_write(cpu_t *c, int reg, uint32_t v);
+// One instruction. An interrupt that is due waits until the core runs again, so that a step stays
+// in the code being stepped.
+void cpu_debug_step(cpu_t *c);
 
 void emu_log(const char *fmt, ...) __attribute__((format(PICOCALC_SIM_PRINTF_FORMAT, 1, 2)));

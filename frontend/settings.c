@@ -27,7 +27,7 @@ static const char *const known[] = {
     "board",   "rom",     "rp2350-rom", "flash", "card",         "fast",  "unthrottled", "trace",
     "console", "no-wifi", "wifi-ap",    "usb",   "terminal",     "usbip", "forward",     "battery",
     "charging", "volume", "mute",       "scale", "screenshot-dir", "uart0-tcp", "uart1-tcp", "watch",
-    "battery-life", "screen-only", "always-on-top",
+    "battery-life", "screen-only", "always-on-top", "gdb",
 };
 
 static bool is_known(const char *key)
@@ -191,7 +191,12 @@ static void apply(const char *key, const char *v)
         parse_bool(key, v, &o->screen_only);
     else if (!strcmp(key, "always-on-top"))
         parse_bool(key, v, &o->always_on_top);
-    else if ((!strcmp(key, "uart0-tcp") || !strcmp(key, "uart1-tcp")) && *v) {
+    else if (!strcmp(key, "gdb") && *v) {
+        if (picocalc_sim_uart_tcp_parse(v, NULL, NULL))
+            o->gdb = copy(v);
+        else
+            picocalc_sim_log("%s: gdb should be [ADDR:]PORT, not '%s'", path, v);
+    } else if ((!strcmp(key, "uart0-tcp") || !strcmp(key, "uart1-tcp")) && *v) {
         if (picocalc_sim_uart_tcp_parse(v, NULL, NULL))
             o->uart_tcp[key[4] - '0'] = copy(v);
         else

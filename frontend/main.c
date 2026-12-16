@@ -80,6 +80,9 @@ static void usage(const char *argv0)
            "                         interfaces) for a terminal program, such as PuTTY or Tera Term, as\n"
            "                         the far end of the UART: what it sends arrives at the UART's baud\n"
            "                         rate, and it gets what the firmware sends\n"
+           "      --gdb [ADDR:]PORT  a GDB server on PORT (127.0.0.1 unless ADDR is given; * for all\n"
+           "                         interfaces), as a debug probe on the Pico would be: `target remote\n"
+           "                         :PORT` in GDB halts the machine\n"
            "      --trace            log faults, unknown ROM calls and bus errors\n"
            "\n"
            "In the window, the menus change these settings and restart the machine. F11 saves a\n"
@@ -147,6 +150,7 @@ int main(int argc, char **argv)
         OPT_UART0_TCP,
         OPT_UART1_TCP,
         OPT_WATCH,
+        OPT_GDB,
         OPT_BATTERY_LIFE,
         OPT_SCREEN_ONLY,
         OPT_ALWAYS_ON_TOP,
@@ -187,6 +191,7 @@ int main(int argc, char **argv)
         {"uart0-tcp", required_argument, NULL, OPT_UART0_TCP},
         {"uart1-tcp", required_argument, NULL, OPT_UART1_TCP},
         {"watch", no_argument, NULL, OPT_WATCH},
+        {"gdb", required_argument, NULL, OPT_GDB},
         {"battery-life", required_argument, NULL, OPT_BATTERY_LIFE},
         {"screen-only", no_argument, NULL, OPT_SCREEN_ONLY},
         {"always-on-top", no_argument, NULL, OPT_ALWAYS_ON_TOP},
@@ -262,6 +267,13 @@ int main(int argc, char **argv)
             picocalc_sim_opts.uart_tcp[opt - OPT_UART0_TCP] = optarg;
             break;
         case OPT_WATCH: picocalc_sim_opts.watch = true; break;
+        case OPT_GDB:
+            if (!picocalc_sim_uart_tcp_parse(optarg, NULL, NULL)) {
+                fprintf(stderr, "--gdb takes [ADDR:]PORT, not '%s'\n", optarg);
+                return 2;
+            }
+            picocalc_sim_opts.gdb = optarg;
+            break;
         case OPT_SCREEN_ONLY: picocalc_sim_opts.screen_only = true; break;
         case OPT_ALWAYS_ON_TOP: picocalc_sim_opts.always_on_top = true; break;
         case OPT_BATTERY_LIFE: {
@@ -312,6 +324,10 @@ int main(int argc, char **argv)
         char why[200];
         if (picocalc_sim_opts.uart_tcp[u])
             picocalc_sim_uart_tcp_open(u, picocalc_sim_opts.uart_tcp[u], why, sizeof(why));
+    }
+    if (picocalc_sim_opts.gdb) {
+        char why[200];
+        picocalc_sim_gdb_open(picocalc_sim_opts.gdb, why, sizeof(why));
     }
 
     // The window can show why the machine did not start, and has the settings to fix it.

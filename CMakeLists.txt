@@ -101,7 +101,8 @@ add_library(picocalc_sim_objs OBJECT
     frontend/serial.c
     frontend/settings.c
     frontend/terminal.c
-    frontend/uarttcp.c)
+    frontend/uarttcp.c
+    frontend/gdbserver.c)
 # Raspberry Pi's RP2350 boot ROMs from roms/rp2350, built in for --rp2350-rom A2 and A4.
 set(PICOCALC_SIM_GENERATED ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${PICOCALC_SIM_GENERATED})

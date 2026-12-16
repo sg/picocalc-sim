@@ -760,6 +760,33 @@ void sys_write(chip_t *m, uint32_t addr, uint32_t v, int size, bool *ok)
         *ok = k;
 }
 
+// A debug probe's access through core c's port: Secure and privileged, as the probe's are, it sees
+// that core's SIO and PPB, and it takes none of the core's time.
+uint32_t probe_read(cpu_t *c, uint32_t addr, int size, bool *ok)
+{
+    chip_t *m = c->m;
+    uint32_t cyc = c->cyc;
+    bool k = true;
+    m->access_core = NULL;
+    m->access_seccfg = 3;
+    uint32_t v = mem_read(m, c, addr, size, &k);
+    c->cyc = cyc;
+    *ok = k;
+    return v;
+}
+
+void probe_write(cpu_t *c, uint32_t addr, uint32_t v, int size, bool *ok)
+{
+    chip_t *m = c->m;
+    uint32_t cyc = c->cyc;
+    bool k = true;
+    m->access_core = NULL;
+    m->access_seccfg = 3;
+    mem_write(m, c, addr, v, size, &k);
+    c->cyc = cyc;
+    *ok = k;
+}
+
 uint32_t dma_bus_read(chip_t *m, uint32_t addr, int size, uint32_t seccfg, bool *ok)
 {
     if (!m->rp2040) {

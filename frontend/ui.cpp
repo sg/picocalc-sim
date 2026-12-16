@@ -537,6 +537,8 @@ const char *machine_status()
     case PICOCALC_SIM_POWERED_OFF: return "off";
     case PICOCALC_SIM_RUNNING: break;
     }
+    if (picocalc_sim_debugger_halted())
+        return "halted by GDB";
     if (picocalc_sim_speed() < 0.95) {
         snprintf(text, sizeof(text), "%.0f%% speed", picocalc_sim_speed() * 100);
         return text;
@@ -1276,6 +1278,33 @@ void uart_tcp_field(int u)
         note(status);
 }
 
+std::string gdb_edit, gdb_why;
+
+void gdb_field()
+{
+    char status[200];
+    ImGui::InputTextWithHint("GDB server", "off; a port such as 3333 for GDB", &gdb_edit);
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        bool valid = gdb_edit.empty() || picocalc_sim_uart_tcp_parse(gdb_edit.c_str(), nullptr, nullptr);
+        char why[200] = "";
+        picocalc_sim_gdb_open(gdb_edit.c_str(), why, sizeof(why));
+        gdb_why = valid ? "" : why;
+        if (valid)
+            remember("gdb", gdb_edit.empty() ? nullptr : gdb_edit.c_str());
+    }
+    tip("A GDB server, as a debug probe on the Pico's SWD pins would give: target remote :PORT in GDB, "
+        "or an IDE's debugger, halts both cores to look into them, and can load an ELF file into "
+        "flash. [ADDR:]PORT, 127.0.0.1 unless ADDR is given, * for all interfaces. GDB stays "
+        "connected while the PicoCalc restarts.");
+    picocalc_sim_gdb_status(status, sizeof(status));
+    if (!gdb_why.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1));
+        ImGui::TextWrapped("%s", gdb_why.c_str());
+        ImGui::PopStyleColor();
+    } else if (*status)
+        note(status);
+}
+
 bool path_field(const char *label, const char *hint, std::string *path, int kind)
 {
     ImGui::PushID(label);
@@ -1368,6 +1397,7 @@ void machine_tab()
         remember_on("console", picocalc_sim_opts.console);
     uart_tcp_field(0);
     uart_tcp_field(1);
+    gdb_field();
     if (ImGui::Checkbox("USB cable plugged into emulated host", &picocalc_sim_opts.usb)) {
         picocalc_sim_usb_plug(picocalc_sim_opts.usb);
         remember_on("usb", picocalc_sim_opts.usb);
@@ -1924,6 +1954,8 @@ void ui_init(SDL_Window *w, SDL_Renderer *r)
     for (int u = 0; u < 2; u++)
         if (picocalc_sim_opts.uart_tcp[u])
             uart_tcp_edit[u] = picocalc_sim_opts.uart_tcp[u];
+    if (picocalc_sim_opts.gdb)
+        gdb_edit = picocalc_sim_opts.gdb;
     if (picocalc_sim_opts.uf2_path)
         remember_uf2(picocalc_sim_opts.uf2_path);
 

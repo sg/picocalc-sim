@@ -1243,6 +1243,9 @@ static __attribute__((noinline)) bool fetch_check_hw2(cpu_t *c, uint32_t pc)
 
 static void check_exceptions(cpu_t *c)
 {
+    // A halted core takes no exception until the debugger lets it run, and looks again then.
+    if (c->state == CPU_HALT)
+        return;
     c->check_exc = false;
     int bp;
     bool secure;
@@ -2214,6 +2217,12 @@ static void exec16(cpu_t *c, uint32_t pc, uint16_t op)
         case 0xe:
             if (c->m->trace)
                 emu_log("core %d BKPT %u at %08x", c->id, op & 0xff, pc);
+            if (c->m->dbg && atomic_load(&c->m->dbg->attached)) {
+                c->r[15] = pc;
+                c->state = CPU_HALT;
+                c->check_exc = true;
+                break;
+            }
             // With no debugger to halt the core, the HardFault is recorded as a debug event.
             if (c->v8)
                 c->hfsr |= 1u << 31;
@@ -2316,7 +2325,9 @@ static inline void it_advance(cpu_t *c)
         c->itstate = (c->itstate & 0xe0) | ((c->itstate << 1) & 0x1f);
 }
 
-static void step(cpu_t *c)
+// Inlined into cpu_run's loop, which runs it for every instruction when blocks cannot be used,
+// whichever other callers it has.
+static inline __attribute__((always_inline)) void step(cpu_t *c)
 {
     uint32_t pc = c->r[15];
     if (unlikely(pc - c->fw_lo >= c->fw_size) && fetch_check(c, pc))
@@ -2365,6 +2376,51 @@ void cpu_flush_code(void)
     jit_forget();
 }
 
+// Whether the core stands at one of a debugger's breakpoints, other than the one it was just
+// resumed at.
+static bool at_breakpoint(cpu_t *c)
+{
+    const debug_t *d = c->m->dbg;
+    uint32_t pc = c->r[15];
+    if (c->dbg_resumed) {
+        c->dbg_resumed = false;
+        if (pc == c->dbg_resume_pc)
+            return false;
+    }
+    for (int i = 0; i < d->nbp; i++)
+        if (d->bp[i] == pc)
+            return true;
+    return false;
+}
+
+// With breakpoints set, each instruction's address is looked at before it runs, which predecoded
+// blocks, running several at a time, cannot do.
+static void run_to_breakpoint(cpu_t *c, uint64_t until)
+{
+    chip_t *m = c->m;
+    while (c->t < until) {
+        if (unlikely(c->check_exc)) {
+            if (unlikely(m->code_flush)) {
+                m->code_flush = false;
+                cpu_flush_code();
+            }
+            check_exceptions(c);
+            if (c->state != CPU_RUN)
+                sleep_check(c);
+        }
+        if (c->state != CPU_RUN)
+            return;
+        if (at_breakpoint(c)) {
+            c->state = CPU_HALT;
+            return;
+        }
+        c->cyc = 0;
+        step(c);
+        c->insns++;
+        c->t += (uint64_t)c->cyc * m->sys_ps;
+    }
+}
+
 void cpu_run(cpu_t *c, uint64_t until)
 {
     chip_t *m = c->m;
@@ -2375,6 +2431,10 @@ void cpu_run(cpu_t *c, uint64_t until)
     bool careful = false;
     if (c->state == CPU_WFI || c->state == CPU_WFE)
         sleep_check(c);
+    if (unlikely(m->dbg && m->dbg->nbp)) {
+        run_to_breakpoint(c, until);
+        return;
+    }
     while (c->t < until) {
         if (unlikely(c->check_exc)) {
             if (unlikely(m->code_flush)) {
@@ -2406,6 +2466,97 @@ void cpu_run(cpu_t *c, uint64_t until)
     }
 }
 
+void cpu_debug_step(cpu_t *c)
+{
+    chip_t *m = c->m;
+    if (c->state != CPU_HALT && c->state != CPU_RUN)
+        return;
+    if (m->code_flush) {
+        m->code_flush = false;
+        cpu_flush_code();
+    }
+    // A pending interrupt is left for when the core runs again; check_exc stays set for it.
+    c->state = CPU_RUN;
+    c->cyc = 0;
+    step(c);
+    c->insns++;
+    c->t += (uint64_t)c->cyc * m->sys_ps;
+    // Stepping onto WFI or WFE leaves the core halted after it, as Debug state ends a sleep.
+    if (c->state == CPU_RUN || c->state == CPU_WFI || c->state == CPU_WFE)
+        c->state = CPU_HALT;
+}
+
+uint32_t cpu_debug_read(cpu_t *c, int reg)
+{
+    bool secure = !c->ns;
+    if (reg >= 0 && reg < 13)
+        return c->r[reg];
+    if (reg >= CPU_DREG_S0 && reg < CPU_DREG_S0 + 32)
+        return c->s[reg - CPU_DREG_S0];
+    switch (reg) {
+    case CPU_DREG_SP: return c->r[13];
+    case CPU_DREG_LR: return c->r[14];
+    case CPU_DREG_PC: return c->r[15];
+    case CPU_DREG_XPSR: return xpsr_value(c);
+    case CPU_DREG_MSP: return sp_get(c, secure, false);
+    case CPU_DREG_PSP: return sp_get(c, secure, true);
+    case CPU_DREG_PRIMASK: return secure ? c->primask : c->primask_ns;
+    case CPU_DREG_BASEPRI: return secure ? c->basepri : c->basepri_ns;
+    case CPU_DREG_FAULTMASK: return secure ? c->faultmask : c->faultmask_ns;
+    case CPU_DREG_CONTROL: return cur_control(c);
+    case CPU_DREG_MSP_NS: return sp_get(c, false, false);
+    case CPU_DREG_PSP_NS: return sp_get(c, false, true);
+    case CPU_DREG_MSP_S: return sp_get(c, true, false);
+    case CPU_DREG_PSP_S: return sp_get(c, true, true);
+    case CPU_DREG_FPSCR: return c->fpscr;
+    default: return 0;
+    }
+}
+
+void cpu_debug_write(cpu_t *c, int reg, uint32_t v)
+{
+    bool secure = !c->ns;
+    if (reg >= 0 && reg < 13) {
+        c->r[reg] = v;
+        return;
+    }
+    if (reg >= CPU_DREG_S0 && reg < CPU_DREG_S0 + 32) {
+        c->s[reg - CPU_DREG_S0] = v;
+        return;
+    }
+    // Writes that can change which stack is current put r13 back in its slot first and take the
+    // current one out after.
+    save_sp(c);
+    switch (reg) {
+    case CPU_DREG_SP:
+        c->r[13] = v & ~3u;
+        save_sp(c);
+        break;
+    case CPU_DREG_LR: c->r[14] = v; break;
+    case CPU_DREG_PC: c->r[15] = v & ~1u; break;
+    case CPU_DREG_XPSR:
+        c->apsr = v & 0xf80f0000u;
+        c->itstate = ((v >> 25) & 3) | (((v >> 10) & 0x3f) << 2);
+        c->ipsr = v & 0x1ff;
+        break;
+    case CPU_DREG_MSP: *sp_slot(c, secure, false) = v & ~3u; break;
+    case CPU_DREG_PSP: *sp_slot(c, secure, true) = v & ~3u; break;
+    case CPU_DREG_PRIMASK: *(secure ? &c->primask : &c->primask_ns) = v & 1; break;
+    case CPU_DREG_BASEPRI: *(secure ? &c->basepri : &c->basepri_ns) = v & 0xff; break;
+    case CPU_DREG_FAULTMASK: *(secure ? &c->faultmask : &c->faultmask_ns) = v & 1; break;
+    case CPU_DREG_CONTROL: *(secure ? &c->control : &c->control_ns) = v; break;
+    case CPU_DREG_MSP_NS: *sp_slot(c, false, false) = v & ~3u; break;
+    case CPU_DREG_PSP_NS: *sp_slot(c, false, true) = v & ~3u; break;
+    case CPU_DREG_MSP_S: *sp_slot(c, true, false) = v & ~3u; break;
+    case CPU_DREG_PSP_S: *sp_slot(c, true, true) = v & ~3u; break;
+    case CPU_DREG_FPSCR: c->fpscr = v; break;
+    default: break;
+    }
+    load_sp(c);
+    // A changed mask or priority can let a pending exception in.
+    cpu_poke(c);
+}
+
 const char *cpu_state_name(const cpu_t *c)
 {
     switch (c->state) {
@@ -2414,6 +2565,7 @@ const char *cpu_state_name(const cpu_t *c)
     case CPU_WFE: return "WFE";
     case CPU_OFF: return "held in reset";
     case CPU_STALL: return "stalled by the RCP";
+    case CPU_HALT: return "halted by the debugger";
     default: return "locked up";
     }
 }

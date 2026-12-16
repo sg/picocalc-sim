@@ -41,6 +41,12 @@ void picocalc_sim_uart_tcp_status(int uart, char *text, size_t len);
 // Passes what the firmware sent on the UART to its TCP client, if it has one.
 void picocalc_sim_uart_tcp_out(int uart, const uint8_t *data, size_t len);
 
+// The GDB server at [ADDR:]PORT in place of the one there was, or none for NULL or ""; false, with
+// why, if the spec is wrong or it cannot listen.
+bool picocalc_sim_gdb_open(const char *spec, char *why, size_t whylen);
+// Where the GDB server listens and who is connected, or why it is not listening; "" if off.
+void picocalc_sim_gdb_status(char *text, size_t len);
+
 // Physical key presses on the PicoCalc keyboard, as a person would make them.
 void picocalc_sim_keys_press(uint8_t key);
 void picocalc_sim_keys_release(uint8_t key);
