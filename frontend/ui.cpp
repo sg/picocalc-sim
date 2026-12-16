@@ -42,6 +42,25 @@ int term_shown = PICOCALC_SIM_PORT_USB;
 bool term_select_tab;
 const char *const term_tabs[PICOCALC_SIM_PORTS] = {"USB serial", "UART0 (USB-C)", "UART1"};
 
+// A place in a terminal's text: a line, numbered as term_first counts them, and the gap before
+// column `col`.
+struct term_pos {
+    uint64_t line;
+    unsigned col;
+    bool operator<(const term_pos &o) const { return line != o.line ? line < o.line : col < o.col; }
+    bool operator==(const term_pos &o) const { return line == o.line && col == o.col; }
+};
+// The text selected with the mouse, from `from` up to `to`. A double or triple click selects by
+// words or lines, and the word or line first clicked, `anchor_from` to `anchor_to`, stays selected
+// whichever way the mouse then drags.
+struct term_sel_t {
+    term_pos from, to, anchor_from, anchor_to;
+    int unit;
+    bool dragging;
+};
+term_sel_t term_sel[PICOCALC_SIM_PORTS];
+bool term_typed[PICOCALC_SIM_PORTS];
+
 struct access_point {
     std::string ssid, password;
     bool operator==(const access_point &o) const { return ssid == o.ssid && password == o.password; }
@@ -552,15 +571,17 @@ void set_terminal(int port)
     }
 }
 
+// Typing clears the selection and scrolls to the end, as in most terminal programs.
 void term_send(const char *s, size_t n)
 {
     term_input[term_shown].append(s, n);
+    term_sel[term_shown] = term_sel_t{};
+    term_typed[term_shown] = true;
 }
 
 // A paste ends lines with Enter, as typing them would.
-void term_paste()
+void term_paste(const char *clip)
 {
-    const char *clip = ImGui::GetClipboardText();
     for (const char *p = clip ? clip : ""; *p; p++) {
         if (*p == '\r' && p[1] == '\n')
             continue;
@@ -569,25 +590,170 @@ void term_paste()
     }
 }
 
-void term_copy()
+bool term_wraps(const term_cell_t *l)
 {
-    std::string all;
-    term_t *t = term_port(term_shown);
-    term_lock(t);
-    unsigned n = term_count(t);
-    for (unsigned i = 0; i < n; i++) {
-        const term_cell_t *l = term_line(t, i);
+    return l[TERM_COLS - 1].attr & TERM_WRAPPED;
+}
+
+// A double click on a path or web address selects all of it, so only spaces, quotes, brackets and
+// a few separators end a word.
+bool term_word_char(char c)
+{
+    return c != ' ' && !strchr("\"'`()[]{}<>|,;", c);
+}
+
+bool term_has_selection(const term_sel_t &s)
+{
+    return !(s.from == s.to);
+}
+
+// The terminal holds the lock. A selection reaching back past the lines kept loses that part, and
+// one wholly gone, as after a clear, is dropped.
+void term_keep(term_t *t, term_sel_t &s)
+{
+    term_pos top = {term_first(t), 0};
+    if (s.to < top || s.anchor_to < top) {
+        s = term_sel_t{};
+        return;
+    }
+    s.from = std::max(s.from, top);
+    s.anchor_from = std::max(s.anchor_from, top);
+}
+
+// The terminal holds the lock. Lines the terminal wrapped are joined again, and the blanks after
+// the end of a line's text are left out.
+std::string term_text(term_t *t, term_pos from, term_pos to)
+{
+    std::string text;
+    uint64_t first = term_first(t);
+    for (uint64_t line = from.line; line <= to.line; line++) {
+        const term_cell_t *l = term_line(t, (unsigned)(line - first));
+        unsigned a = line == from.line ? from.col : 0, b = line == to.line ? to.col : TERM_COLS;
+        bool joined = b == TERM_COLS && term_wraps(l);
         unsigned end = TERM_COLS;
-        while (end && l[end - 1].ch == ' ')
+        while (!joined && end > a && l[end - 1].ch == ' ')
             end--;
-        for (unsigned x = 0; x < end; x++)
-            all += l[x].ch;
-        all += '\n';
+        for (unsigned x = a; x < std::min(b, end); x++)
+            text += l[x].ch;
+        if (line < to.line && !joined)
+            text += '\n';
+    }
+    return text;
+}
+
+// Copies the selection, or everything the terminal holds when nothing is selected or `all` is set.
+void term_copy(bool all)
+{
+    term_t *t = term_port(term_shown);
+    term_sel_t &s = term_sel[term_shown];
+    std::string text;
+    term_lock(t);
+    term_keep(t, s);
+    if (all || !term_has_selection(s)) {
+        uint64_t first = term_first(t);
+        text = term_text(t, {first, 0}, {first + term_count(t) - 1, TERM_COLS});
+        while (!text.empty() && text.back() == '\n')
+            text.pop_back();
+        if (!text.empty())
+            text += '\n';
+    } else {
+        text = term_text(t, s.from, s.to);
     }
     term_unlock(t);
-    while (all.size() > 1 && all[all.size() - 1] == '\n' && all[all.size() - 2] == '\n')
-        all.pop_back();
-    ImGui::SetClipboardText(all.c_str());
+    ImGui::SetClipboardText(text.c_str());
+}
+
+void term_select_all()
+{
+    term_t *t = term_port(term_shown);
+    term_lock(t);
+    uint64_t first = term_first(t);
+    term_pos from = {first, 0}, to = {first + term_count(t) - 1, TERM_COLS};
+    term_unlock(t);
+    term_sel[term_shown] = term_sel_t{from, to, from, to, 1, false};
+}
+
+// The terminal holds the lock. The word, or the whole of a line the terminal wrapped onto several,
+// around a cell; for selecting by characters, the gap itself.
+void term_unit(term_t *t, unsigned i, unsigned col, int unit, term_pos *from, term_pos *to)
+{
+    uint64_t first = term_first(t);
+    unsigned n = term_count(t);
+    if (unit == 1) {
+        *from = *to = {first + i, col};
+    } else if (unit == 2) {
+        const term_cell_t *l = term_line(t, i);
+        char c = l[col].ch;
+        bool word = term_word_char(c);
+        // Spaces select as a run; any other separator alone.
+        auto same = [&](unsigned x) { return word ? term_word_char(l[x].ch) : c == ' ' && l[x].ch == ' '; };
+        unsigned a = col, b = col + 1;
+        while (a > 0 && same(a - 1))
+            a--;
+        while (b < TERM_COLS && same(b))
+            b++;
+        *from = {first + i, a};
+        *to = {first + i, b};
+    } else {
+        unsigned a = i, b = i;
+        while (a > 0 && term_wraps(term_line(t, a - 1)))
+            a--;
+        while (b + 1 < n && term_wraps(term_line(t, b)))
+            b++;
+        *from = {first + a, 0};
+        *to = {first + b, TERM_COLS};
+    }
+}
+
+// The terminal holds the lock. The line under the mouse, and the gap nearest it when selecting by
+// characters or else the cell it is over, kept within the text.
+void term_hit(term_t *t, ImVec2 origin, int unit, unsigned *line, unsigned *col)
+{
+    ImVec2 m = ImGui::GetMousePos();
+    unsigned n = term_count(t), last_col = unit == 1 ? TERM_COLS : TERM_COLS - 1;
+    float y = std::floor((m.y - origin.y) / term_line_h), x = (m.x - origin.x) / term_char_w;
+    if (y < 0) {
+        *line = 0, *col = 0;
+    } else if (y >= n) {
+        *line = n - 1, *col = last_col;
+    } else {
+        *line = (unsigned)y;
+        *col = (unsigned)std::clamp(unit == 1 ? std::round(x) : std::floor(x), 0.0f, (float)last_col);
+    }
+}
+
+// The terminal holds the lock, and the last item is the button over its text, whose top left is
+// `origin`. Returns the selection when a drag has just ended, for X11's primary selection.
+std::string term_mouse(term_t *t, term_sel_t &s, ImVec2 origin)
+{
+    ImGuiIO &io = ImGui::GetIO();
+    unsigned line, col;
+    if (ImGui::IsItemActivated()) {
+        bool extend = io.KeyShift && term_has_selection(s);
+        s.unit = extend ? 1 : (ImGui::GetMouseClickedCount(ImGuiMouseButton_Left) - 1) % 3 + 1;
+        if (!extend) {
+            term_hit(t, origin, s.unit, &line, &col);
+            term_unit(t, line, col, s.unit, &s.anchor_from, &s.anchor_to);
+        }
+        s.dragging = true;
+    }
+    if (!s.dragging)
+        return "";
+    if (!ImGui::IsItemActive()) {
+        s.dragging = false;
+        return term_has_selection(s) ? term_text(t, s.from, s.to) : "";
+    }
+    // Holding the mouse above or below the text scrolls it, faster the further away.
+    float top = ImGui::GetWindowPos().y, bottom = top + ImGui::GetWindowHeight();
+    float beyond = io.MousePos.y < top ? io.MousePos.y - top : io.MousePos.y > bottom ? io.MousePos.y - bottom : 0;
+    if (beyond != 0)
+        ImGui::SetScrollY(ImGui::GetScrollY() + beyond * 10 * io.DeltaTime);
+    term_pos a, b;
+    term_hit(t, origin, s.unit, &line, &col);
+    term_unit(t, line, col, s.unit, &a, &b);
+    s.from = std::min(s.anchor_from, a);
+    s.to = std::max(s.anchor_to, b);
+    return "";
 }
 
 void term_keys()
@@ -597,11 +763,18 @@ void term_keys()
     ImGui::GetCurrentContext()->PlatformImeData.WantTextInput = true;
     bool ctrl = io.KeyCtrl && !io.KeyAlt;
     if (ctrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_V)) {
-        term_paste();
+        term_paste(ImGui::GetClipboardText());
         return;
     }
     if (ctrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_C)) {
-        term_copy();
+        term_copy(false);
+        return;
+    }
+    // Ctrl+C copies while text is selected, as in Windows Terminal; with nothing selected it
+    // reaches the firmware.
+    if (ctrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_C) && term_has_selection(term_sel[term_shown])) {
+        term_copy(false);
+        term_sel[term_shown] = term_sel_t{};
         return;
     }
     static const struct {
@@ -670,12 +843,16 @@ ImU32 term_colour(uint8_t c, bool fg)
     return palette[c & 15];
 }
 
-void term_draw_line(ImDrawList *dl, ImVec2 at, const term_cell_t *l, int cursor_col)
+// Columns sel_from up to sel_to are selected.
+void term_draw_line(ImDrawList *dl, ImVec2 at, const term_cell_t *l, int cursor_col, unsigned sel_from,
+                    unsigned sel_to)
 {
+    auto selected = [&](unsigned x) { return x >= sel_from && x < sel_to; };
     for (unsigned x = 0; x < TERM_COLS;) {
         const term_cell_t &c = l[x];
         unsigned end = x + 1;
-        while (end < TERM_COLS && l[end].fg == c.fg && l[end].bg == c.bg && l[end].attr == c.attr)
+        while (end < TERM_COLS && l[end].fg == c.fg && l[end].bg == c.bg && l[end].attr == c.attr &&
+               selected(end) == selected(x))
             end++;
         uint8_t fgc = c.fg, bgc = c.bg;
         // Bold brightens the eight basic colours, as most terminals show it.
@@ -684,6 +861,8 @@ void term_draw_line(ImDrawList *dl, ImVec2 at, const term_cell_t *l, int cursor_
         ImU32 fg = term_colour(fgc, true), bg = term_colour(bgc, false);
         if (c.attr & TERM_INVERSE)
             std::swap(fg, bg);
+        if (selected(x))
+            bg = IM_COL32(38, 79, 120, 255);
         ImVec2 a(at.x + x * term_char_w, at.y), b(at.x + end * term_char_w, at.y + term_line_h);
         if (bg != term_colour(TERM_DEFAULT, false))
             dl->AddRectFilled(a, b, bg);
@@ -802,12 +981,13 @@ void terminal_panel()
         bw += ImGui::CalcTextSize(b).x + st.FramePadding.x * 2 + st.ItemSpacing.x;
     ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - st.WindowPadding.x - bw + st.ItemSpacing.x));
     if (ImGui::SmallButton("Paste"))
-        term_paste();
+        term_paste(ImGui::GetClipboardText());
     tip("Send the clipboard, each line ended with Enter (Ctrl+Shift+V)");
     ImGui::SameLine();
     if (ImGui::SmallButton("Copy"))
-        term_copy();
-    tip("Copy everything the terminal holds (Ctrl+Shift+C)");
+        term_copy(true);
+    tip("Copy everything the terminal holds. To copy part of it, select it with the mouse and press "
+        "Ctrl+Shift+C, or right-click it.");
     ImGui::SameLine();
     if (ImGui::SmallButton("Clear"))
         term_clear(term_port(term_shown));
@@ -825,22 +1005,62 @@ void terminal_panel()
     // The cursor blinks while the terminal has the keyboard, and shows steadily otherwise.
     bool blink_on = !focused || std::fmod(ImGui::GetTime(), 1.0) < 0.6;
     term_t *t = term_port(term_shown);
+    term_sel_t &sel = term_sel[term_shown];
     term_lock(t);
+    term_keep(t, sel);
     unsigned n = term_count(t), gen = term_generation(t), cl, cc;
+    uint64_t first = term_first(t);
     bool cursor_shown;
     term_cursor(t, &cl, &cc, &cursor_shown);
+    ImVec2 origin = ImGui::GetCursorScreenPos();
     ImGuiListClipper clip;
     clip.Begin((int)n, term_line_h);
     while (clip.Step())
         for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
             ImVec2 at = ImGui::GetCursorScreenPos();
             bool here = cursor_shown && blink_on && (unsigned)i == cl;
-            term_draw_line(dl, at, term_line(t, (unsigned)i), here ? (int)cc : -1);
+            uint64_t line = first + (unsigned)i;
+            unsigned sel_from = 0, sel_to = 0;
+            if (term_has_selection(sel) && line >= sel.from.line && line <= sel.to.line) {
+                sel_from = line == sel.from.line ? sel.from.col : 0;
+                sel_to = line == sel.to.line ? sel.to.col : TERM_COLS;
+            }
+            term_draw_line(dl, at, term_line(t, (unsigned)i), here ? (int)cc : -1, sel_from, sel_to);
             ImGui::Dummy(ImVec2(term_char_w * TERM_COLS, term_line_h));
         }
+    // One button over all the text takes the mouse, so a drag keeps selecting outside the window.
+    ImGui::SetCursorScreenPos(origin);
+    ImGui::InvisibleButton("text", ImVec2(term_char_w * TERM_COLS, n * term_line_h));
+    std::string dragged = term_mouse(t, sel, origin);
+    bool menu = ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right);
+    bool middle = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
     term_unlock(t);
-    if (gen != term_seen[term_shown] && follow)
+    if (!dragged.empty())
+        SDL_SetPrimarySelectionText(dragged.c_str());
+    // A middle click types the last text selected, as on X11.
+    if (middle) {
+        char *primary = SDL_GetPrimarySelectionText();
+        term_paste(primary);
+        SDL_free(primary);
+    }
+    if (menu)
+        ImGui::OpenPopup("text menu");
+    if (ImGui::BeginPopup("text menu")) {
+        if (ImGui::MenuItem("Copy", "Ctrl+Shift+C", false, term_has_selection(sel)))
+            term_copy(false);
+        if (ImGui::MenuItem("Copy all"))
+            term_copy(true);
+        if (ImGui::MenuItem("Paste", "Ctrl+Shift+V"))
+            term_paste(ImGui::GetClipboardText());
+        if (ImGui::MenuItem("Select all"))
+            term_select_all();
+        ImGui::EndPopup();
+    }
+    // The text stays still under a drag that is selecting, rather than scrolling away from it.
+    if (term_typed[term_shown] ||
+        (gen != term_seen[term_shown] && follow && !(sel.dragging && term_has_selection(sel))))
         ImGui::SetScrollHereY(1.0f);
+    term_typed[term_shown] = false;
     term_seen[term_shown] = gen;
     ImGui::EndChild();
     ImGui::PopID();

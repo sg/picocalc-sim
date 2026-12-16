@@ -17,7 +17,9 @@ extern "C" {
 
 // Colours are ANSI 0-15; TERM_DEFAULT is the terminal's own.
 enum { TERM_DEFAULT = 0xff };
-enum { TERM_BOLD = 1, TERM_INVERSE = 2, TERM_UNDERLINE = 4 };
+// TERM_WRAPPED is set on a line's last cell when the text carried on to the next line, so copying
+// can join the two again.
+enum { TERM_BOLD = 1, TERM_INVERSE = 2, TERM_UNDERLINE = 4, TERM_WRAPPED = 8 };
 
 typedef struct {
     char ch;
@@ -38,6 +40,9 @@ void term_lock(term_t *t);
 void term_unlock(term_t *t);
 unsigned term_count(term_t *t);
 const term_cell_t *term_line(term_t *t, unsigned i);
+// The number of line 0, counting every line the terminal has held, so a line keeps its number as
+// older ones are dropped from the history.
+uint64_t term_first(term_t *t);
 // The cursor's line, in the same numbering, and column.
 void term_cursor(term_t *t, unsigned *line, unsigned *col, bool *visible);
 // Changes whenever anything shown does.

@@ -14,6 +14,7 @@ struct term {
     int port;
     term_cell_t lines[TERM_HISTORY][TERM_COLS];
     unsigned head, count, generation;
+    uint64_t first;
     unsigned cx, cy, saved_cx, saved_cy;
     uint8_t fg, bg, attr;
     bool cursor_on, ready;
@@ -57,10 +58,12 @@ static void clear_cells(term_t *t, term_cell_t *c, unsigned n)
 // The screen moves down a line, its top one going into the history.
 static void scroll(term_t *t)
 {
-    if (t->count < TERM_HISTORY)
+    if (t->count < TERM_HISTORY) {
         t->count++;
-    else
+    } else {
         t->head = (t->head + 1) % TERM_HISTORY;
+        t->first++;
+    }
     clear_cells(t, row(t, TERM_ROWS - 1), TERM_COLS);
 }
 
@@ -75,6 +78,7 @@ static void line_feed(term_t *t)
 static void put(term_t *t, char ch)
 {
     if (t->cx >= TERM_COLS) {
+        row(t, t->cy)[TERM_COLS - 1].attr |= TERM_WRAPPED;
         t->cx = 0;
         line_feed(t);
     }
@@ -131,6 +135,7 @@ static void sgr(term_t *t)
 
 static void reset(term_t *t)
 {
+    t->first += t->count;
     t->head = 0;
     t->count = TERM_ROWS;
     t->fg = t->bg = TERM_DEFAULT;
@@ -369,6 +374,11 @@ unsigned term_count(term_t *t)
 const term_cell_t *term_line(term_t *t, unsigned i)
 {
     return t->lines[(t->head + i) % TERM_HISTORY];
+}
+
+uint64_t term_first(term_t *t)
+{
+    return t->first;
 }
 
 void term_cursor(term_t *t, unsigned *line, unsigned *col, bool *visible)
