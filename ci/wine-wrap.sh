@@ -1,6 +1,7 @@
 #!/bin/sh
-# Installs Wine and writes BUILD_DIR/picocalc-sim-wine and BUILD_DIR/picocalc-sim-mkcard-wine, which
-# run the Windows build's .exe files so the same test scripts can drive them as the Linux binaries.
+# Installs Wine and writes BUILD_DIR/picocalc-sim-wine, BUILD_DIR/picocalc-sim-mkcard-wine and
+# BUILD_DIR/picocalc-sim-cardimg-test-wine, which run the Windows build's .exe files so the same test
+# scripts can drive them as the Linux binaries.
 #   ci/wine-wrap.sh BUILD_DIR
 set -eu
 build=$(cd "$1" && pwd)
@@ -18,7 +19,8 @@ export WINEDEBUG=-all
 wineboot -i >/dev/null 2>&1 || true
 
 # picocalc-sim-wine runs picocalc-sim-console.exe, the build a command line on Windows uses.
-for exe in picocalc-sim:picocalc-sim-console picocalc-sim-mkcard:tools/mkcard/picocalc-sim-mkcard; do
+for exe in picocalc-sim:picocalc-sim-console picocalc-sim-mkcard:tools/mkcard/picocalc-sim-mkcard \
+           picocalc-sim-cardimg-test:tools/mkcard/picocalc-sim-cardimg-test; do
     wrapper="$build/${exe%%:*}-wine"
     printf '#!/bin/sh\nWINEDEBUG=-all exec wine "%s" "$@"\n' "$build/${exe#*:}.exe" >"$wrapper"
     chmod +x "$wrapper"

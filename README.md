@@ -322,6 +322,25 @@ PicoCalc restarts, and the menu bar says when GDB has the machine halted.
 arm-none-eabi-gdb build/app.elf -ex "target remote :3333"
 ```
 
+### SD card files
+
+SD card › Files opens a window on the files in a card image: the card in the slot, or the last one
+inserted, or another opened with Open image. It lists one folder at a time with sizes and dates. A
+double-click or Enter opens a folder, and Up or Backspace goes back. Ctrl+click and Shift+click
+select more than one entry. Copy to a folder copies what is selected out to a folder on the
+computer. Add files, Add a folder, or dropping files and folders on the window, copies them into the
+folder shown, after asking before replacing anything of the same name. New folder, Rename (F2) and
+Delete (Del) do what they say, and a right-click on an entry offers the same.
+
+While the PicoCalc is on with the card in its slot, the window only reads it: the firmware keeps
+parts of the card's FAT in its own memory, and a change made under it would be lost, or would damage
+the card, when the firmware next writes. Eject from the PicoCalc lets the window change it, and Insert
+in the PicoCalc puts it back. Refresh shows what the firmware has written since, as far as it has
+written it out to the card.
+
+New image makes a card as `picocalc-sim-mkcard` does, from 64 MB to 32 GB, with a label and,
+if a folder is chosen, that folder's contents on its root.
+
 ### Sound
 
 Sound is what the mainboard's audio circuit makes of GP26 (left) and GP27 (right): per its
@@ -351,7 +370,8 @@ chords its keyboard controller uses for them:
 | **F11** | screenshot of the LCD, into the screenshot folder; **Shift+F11** copies the LCD to the clipboard, **Ctrl+Shift+F11** starts or stops recording it as a GIF, **Ctrl+F11** shows the LCD alone or the menus again (emulator only) |
 | **F12** | the Pico's reset; **Shift+F12** resets into BOOTSEL; **Ctrl+F12** flashes the UF2 again from its file |
 
-Drop a UF2 or ELF file on the window to flash it, or a `.img` file to insert it as the SD card. Holding a
+Drop a UF2 or ELF file on the window to flash it, or a `.img` file to insert it as the SD card (files
+dropped on the [SD card files](#sd-card-files) window go onto the card instead). Holding a
 key currently does not auto-repeat, as on the real keyboard. Key mapping assumes a US layout. On Windows,
 characters that Remote Desktop and similar tools send as Unicode rather than as keys are typed with
 the PicoCalc keys for them. When the
@@ -373,7 +393,8 @@ without quitting:
   (Ctrl+F12) and Flash it again when it changes (see [Running firmware](#running-firmware)), Erase
   flash and restart, Settings, and Quit.
 - **SD card**: insert an image, or eject the one in the slot. A card has to be ejected before
-  another goes in, as the firmware may still hold the old card's tables.
+  another goes in, as the firmware may still hold the old card's tables. Files opens the
+  [SD card files](#sd-card-files) window.
 - **Sound**: mute, volume, and recording to a WAV file from now on.
 - **View**: window scale from 1x to 4x in half steps, screenshot (F11), copy screen (Shift+F11),
   record GIF (Ctrl+Shift+F11), screen only (Ctrl+F11), which leaves out the menu bar and terminal so
@@ -691,6 +712,10 @@ debugs it over the protocol as GDB would: halting on attach and on request, a br
 memory and registers through each core, the BKPT, programming flash, and a reset that halts in the
 boot ROM.
 
+`ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
+code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames
+and deletes files on it, and checks each result.
+
 `tests/battery` prints the battery level the keyboard controller reports once a second, and
 `ci/battery-test.sh` checks that it holds still by default, runs down and charges at the rate
 `--battery-life` sets, stops at empty, and carries on from where it was across a restart.
@@ -761,8 +786,8 @@ Not emulated yet, or not faithfully:
   whole machine stands still, where on the chip only the timers and the watchdog pause for a
   debugger and the other peripherals run on. A step never enters an interrupt handler: interrupts
   that become due wait until the cores run again.
-- **Windows:** `picocalc-sim-mkcard.exe` reads host file names in the system code page, so files
-  whose names are not plain ASCII may not copy.
+- **Windows:** `picocalc-sim-mkcard.exe` and the SD card files window read and write host file names
+  in the system code page, so files whose names are not plain ASCII may not copy.
 - Privilege matters only to ACCESSCTRL and TT: otherwise unprivileged code can do whatever
   privileged code can. The MPU is consulted only by TT, not by loads, stores or fetches. ACCESSCTRL
   does not filter instruction fetches, or Secure loads and stores that the cores make straight to

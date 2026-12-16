@@ -366,7 +366,8 @@ int picocalc_sim_frontend_sdl_run(void)
                 key_up(e.key.key);
                 break;
             case SDL_EVENT_DROP_FILE:
-                ui_drop_file(e.drop.data);
+                if (!ui_took)
+                    ui_drop_file(e.drop.data);
                 break;
             case SDL_EVENT_WINDOW_FOCUS_LOST:
                 release_all();

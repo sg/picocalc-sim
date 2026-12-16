@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,6 +18,7 @@
 #include "imgui_impl_sdlrenderer3.h"
 #include "misc/cpp/imgui_stdlib.h"
 
+#include "cardimg.h"
 #include "picocalc-sim/devices.h"
 #include "picocalc-sim/frontend.h"
 #include "picocalc-sim/sim.h"
@@ -31,7 +34,7 @@ float content_scale = 1.0f;
 float menu_height, bar_height;
 Uint32 dialog_event;
 
-bool show_settings, show_log, show_keys, show_about, show_terminal;
+bool show_settings, show_log, show_keys, show_about, show_terminal, show_files;
 bool ask_erase, boot_key;
 // The terminal's character cell, and for each port what it has to send that the firmware has not
 // taken yet. The panel shows one port at a time.
@@ -114,7 +117,26 @@ bool log_scroll;
 // When changed settings are next written to the settings file, or 0.
 Uint64 save_at;
 
-enum pick_kind { PICK_UF2, PICK_CARD, PICK_WAV, PICK_ROM, PICK_RP2350_ROM, PICK_FLASH, PICK_SHOTS };
+enum pick_kind {
+    PICK_UF2,
+    PICK_CARD,
+    PICK_WAV,
+    PICK_ROM,
+    PICK_RP2350_ROM,
+    PICK_FLASH,
+    PICK_SHOTS,
+    PICK_FILES_IMAGE,
+    PICK_FILES_ADD,
+    PICK_FILES_ADD_DIR,
+    PICK_FILES_EXTRACT,
+    PICK_FILES_NEW,
+    PICK_FILES_FILL,
+};
+void files_open(const char *path);
+void files_add(std::vector<std::string> paths);
+void files_extract_to(const char *host_dir);
+void files_create(const char *path);
+void files_fill(const char *host_dir);
 int prompt_kind = -1;
 bool ask_path;
 std::string prompt_path;
@@ -444,6 +466,12 @@ void chose(int kind, const char *path)
         pending.flash_file = path;
         break;
     case PICK_SHOTS: choose_shots(path); break;
+    case PICK_FILES_IMAGE: files_open(path); break;
+    case PICK_FILES_ADD:
+    case PICK_FILES_ADD_DIR: files_add({path}); break;
+    case PICK_FILES_EXTRACT: files_extract_to(path); break;
+    case PICK_FILES_NEW: files_create(path); break;
+    case PICK_FILES_FILL: files_fill(path); break;
     }
 }
 
@@ -454,10 +482,22 @@ void SDLCALL dialog_done(void *kind, const char *const *files, int filter)
     SDL_zero(e);
     e.type = dialog_event;
     e.user.code = (Sint32)(intptr_t)kind;
-    if (!files)
+    if (!files) {
         e.user.data2 = (void *)1;
-    else if (files[0])
-        e.user.data1 = SDL_strdup(files[0]);
+    } else if (files[0]) {
+        // Every file chosen, each followed by a NUL, with another NUL after the last.
+        size_t len = 1;
+        for (int i = 0; files[i]; i++)
+            len += strlen(files[i]) + 1;
+        char *all = (char *)SDL_malloc(len), *p = all;
+        for (int i = 0; files[i]; i++) {
+            size_t n = strlen(files[i]) + 1;
+            memcpy(p, files[i], n);
+            p += n;
+        }
+        *p = 0;
+        e.user.data1 = all;
+    }
     SDL_PushEvent(&e);
 }
 
@@ -471,6 +511,12 @@ const char *pick_title(int kind)
     case PICK_RP2350_ROM: return "RP2350 boot ROM (bootrom-combined.bin)";
     case PICK_FLASH: return "Flash image";
     case PICK_SHOTS: return "Folder for screenshots";
+    case PICK_FILES_IMAGE: return "SD card image to browse";
+    case PICK_FILES_ADD: return "Files to put on the card";
+    case PICK_FILES_ADD_DIR: return "Folder to put on the card";
+    case PICK_FILES_EXTRACT: return "Folder to copy them to";
+    case PICK_FILES_NEW: return "New SD card image";
+    case PICK_FILES_FILL: return "Folder whose contents go on the new card";
     }
     return "";
 }
@@ -479,6 +525,12 @@ const char *pick_title(int kind)
 bool settings_pick(int kind)
 {
     return kind == PICK_ROM || kind == PICK_RP2350_ROM || kind == PICK_FLASH || kind == PICK_SHOTS;
+}
+
+// Those made in the SD card files window, likewise.
+bool files_pick(int kind)
+{
+    return kind >= PICK_FILES_IMAGE && kind <= PICK_FILES_FILL;
 }
 
 SDL_Window *dialog_parent(int kind);
@@ -510,6 +562,12 @@ void pick(int kind)
                                pending.flash_file.empty() ? nullptr : pending.flash_file.c_str());
         break;
     case PICK_SHOTS: SDL_ShowOpenFolderDialog(dialog_done, ud, parent, picocalc_sim_opts.screenshot_dir, false); break;
+    case PICK_FILES_IMAGE: SDL_ShowOpenFileDialog(dialog_done, ud, parent, card, 2, nullptr, false); break;
+    case PICK_FILES_ADD: SDL_ShowOpenFileDialog(dialog_done, ud, parent, nullptr, 0, nullptr, true); break;
+    case PICK_FILES_NEW: SDL_ShowSaveFileDialog(dialog_done, ud, parent, card, 2, nullptr); break;
+    case PICK_FILES_ADD_DIR:
+    case PICK_FILES_EXTRACT:
+    case PICK_FILES_FILL: SDL_ShowOpenFolderDialog(dialog_done, ud, parent, nullptr, false); break;
     }
 }
 
@@ -1148,6 +1206,8 @@ void menus()
         } else if (ImGui::MenuItem("Insert image...")) {
             pick(PICK_CARD);
         }
+        ImGui::Separator();
+        ImGui::MenuItem("Files...", nullptr, &show_files);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Sound")) {
@@ -1715,6 +1775,692 @@ void stopped_panel()
 }
 
 
+// The SD card files window: the FAT volume in a card image, read and changed through FatFs while
+// the firmware is not using the image.
+struct {
+    std::string image, dir = "/";
+    // Whether an image has been chosen since the window opened, which then starts on the card in
+    // the PicoCalc, or failing that the last one inserted.
+    bool chosen;
+    bool mounted, writable, in_use;
+    cardimg_info_t info;
+    std::vector<cardimg_entry_t> entries;
+    std::set<std::string> selected;
+    // The entry a shift-click selects from.
+    std::string anchor;
+    // What was last done, or the problem that stopped it.
+    std::string message;
+    bool message_bad;
+    int warnings;
+    std::string confirm_text, confirm_button;
+    std::function<void()> confirm_do;
+    bool ask_confirm;
+    // The entry being renamed, or empty for a new folder.
+    std::string rename_from, name_edit;
+    bool ask_name;
+    int new_mb = 512;
+    char new_label[12] = "PICOCALC";
+    std::string new_fill;
+    bool ask_new;
+    std::vector<std::string> dropped;
+} files;
+
+// The firmware keeps parts of the card's FAT in its own memory, so a change made under it would be
+// undone or corrupted by its next write.
+bool files_in_use()
+{
+    return picocalc_sim_machine_running() && sdcard_present(picocalc_sim_picocalc.sd) &&
+           picocalc_sim_opts.card_path && files.image == picocalc_sim_opts.card_path;
+}
+
+void files_say(bool bad, const std::string &text)
+{
+    files.message = text;
+    files.message_bad = bad;
+}
+
+void files_warn(const char *msg)
+{
+    picocalc_sim_log("SD card files: %s", msg);
+    files.warnings++;
+}
+
+std::string files_path(const std::string &name)
+{
+    return files.dir == "/" ? "/" + name : files.dir + "/" + name;
+}
+
+// Opened again each time, as what is on the image may have changed since, by the firmware or
+// another program.
+void files_reload()
+{
+    files.entries.clear();
+    files.mounted = false;
+    files.in_use = files_in_use();
+    if (files.image.empty()) {
+        cardimg_close(nullptr, 0);
+        return;
+    }
+    char err[1024] = "";
+    files.writable = !files.in_use;
+    if (!cardimg_open(files.image.c_str(), files.writable, err, sizeof(err)) && files.writable) {
+        // An image file the host will not let us write can still be read.
+        err[0] = 0;
+        files.writable = false;
+        cardimg_open(files.image.c_str(), false, err, sizeof(err));
+    }
+    if (!cardimg_is_open()) {
+        files_say(true, err);
+        return;
+    }
+    cardimg_info(&files.info);
+    cardimg_entry_t *list;
+    int n = cardimg_list(files.dir.c_str(), &list, err, sizeof(err));
+    if (n < 0 && files.dir != "/") {
+        // The folder is gone, perhaps deleted by the firmware.
+        files.dir = "/";
+        err[0] = 0;
+        n = cardimg_list("/", &list, err, sizeof(err));
+    }
+    if (n < 0) {
+        files_say(true, err);
+        return;
+    }
+    files.entries.assign(list, list + n);
+    free(list);
+    files.mounted = true;
+    std::set<std::string> still;
+    for (auto &e : files.entries)
+        if (files.selected.count(e.name))
+            still.insert(e.name);
+    files.selected.swap(still);
+}
+
+void files_open(const char *path)
+{
+    files.image = path;
+    files.chosen = true;
+    files.dir = "/";
+    files.selected.clear();
+    files.message.clear();
+    files_reload();
+}
+
+void files_enter(const std::string &name)
+{
+    files.dir = files_path(name);
+    files.selected.clear();
+    files_reload();
+}
+
+void files_up()
+{
+    if (files.dir == "/")
+        return;
+    size_t slash = files.dir.rfind('/');
+    std::string left = files.dir.substr(slash + 1);
+    files.dir = slash ? files.dir.substr(0, slash) : "/";
+    files.selected = {left};
+    files.anchor = left;
+    files_reload();
+}
+
+bool files_can_write()
+{
+    if (files_in_use() != files.in_use)
+        files_reload();
+    if (files.mounted && files.writable)
+        return true;
+    files_say(true, files.in_use ? "Eject the card from the PicoCalc to change it." : "The image can only be read.");
+    return false;
+}
+
+void files_confirm(const std::string &text, const char *button, std::function<void()> fn)
+{
+    files.confirm_text = text;
+    files.confirm_button = button;
+    files.confirm_do = std::move(fn);
+    files.ask_confirm = true;
+}
+
+std::string files_count(int n, const char *one, const char *many)
+{
+    return std::to_string(n) + " " + (n == 1 ? one : many);
+}
+
+// The outcome of copying files to or from the card, which goes on past a file it cannot copy.
+void files_done(bool ok, const char *err, const char *done, int nfiles, int ndirs, const std::string &where = "")
+{
+    std::string text = done + files_count(nfiles, "file", "files");
+    if (ndirs)
+        text += " and " + files_count(ndirs, "folder", "folders");
+    text += where + ".";
+    if (!ok) {
+        text = std::string(err) + ". " + text;
+        if (files.warnings > 1)
+            text += " The log lists all " + std::to_string(files.warnings) + " problems.";
+    }
+    files_say(!ok, text);
+}
+
+// Runs a change, counting what it copies and the problems it meets.
+template <class F> void files_copying(const char *done, const std::string &where, F fn)
+{
+    char err[1024] = "";
+    int f0, d0, f1, d1;
+    files.warnings = 0;
+    cardimg_set_warn(files_warn);
+    cardimg_counts(&f0, &d0);
+    bool ok = fn(err, sizeof(err));
+    cardimg_counts(&f1, &d1);
+    cardimg_set_warn(nullptr);
+    files_reload();
+    files_done(ok, err, done, f1 - f0, d1 - d0, where);
+}
+
+// What a Replace question says of the names already there.
+std::string files_clash(const std::vector<std::string> &names, int clash, const std::string &where)
+{
+    if (names.size() == 1)
+        return names[0] + " is already in " + where + ", and will be replaced.";
+    return files_count(clash, "of these is", "of these are") + " already in " + where + ", and will be replaced.";
+}
+
+void files_add(std::vector<std::string> paths)
+{
+    if (!files_can_write())
+        return;
+    for (auto &p : paths)
+        while (p.size() > 1 && (p.back() == '/' || p.back() == '\\'))
+            p.pop_back();
+    int clash = 0;
+    for (auto &p : paths)
+        for (auto &e : files.entries)
+            if (SDL_strcasecmp(e.name, base_name(p.c_str())) == 0)
+                clash++;
+    auto add = [paths]() {
+        files_copying("Copied ", "", [&](char *err, size_t errlen) {
+            bool ok = true;
+            for (auto &p : paths)
+                ok &= cardimg_add(p.c_str(), files.dir.c_str(), err, errlen);
+            return ok;
+        });
+        for (auto &p : paths)
+            files.selected.insert(base_name(p.c_str()));
+    };
+    std::vector<std::string> names;
+    for (auto &p : paths)
+        names.push_back(base_name(p.c_str()));
+    if (clash)
+        files_confirm(files_clash(names, clash, files.dir), "Replace", add);
+    else
+        add();
+}
+
+std::string host_join(const std::string &dir, const std::string &name)
+{
+    bool sep = !dir.empty() && (dir.back() == '/' || dir.back() == '\\');
+    return dir + (sep ? "" : "/") + name;
+}
+
+void files_extract_to(const char *host_dir)
+{
+    std::vector<std::string> names(files.selected.begin(), files.selected.end());
+    if (names.empty() || !files.mounted)
+        return;
+    std::string to = host_dir;
+    int clash = 0;
+    for (auto &n : names)
+        clash += SDL_GetPathInfo(host_join(to, n).c_str(), nullptr);
+    auto extract = [names, to]() {
+        files_copying("Copied ", " to " + to, [&](char *err, size_t errlen) {
+            bool ok = true;
+            for (auto &n : names)
+                ok &= cardimg_extract(files_path(n).c_str(), host_join(to, n).c_str(), err, errlen);
+            return ok;
+        });
+    };
+    if (clash)
+        files_confirm(files_clash(names, clash, to), "Replace", extract);
+    else
+        extract();
+}
+
+void files_delete()
+{
+    std::vector<std::string> names(files.selected.begin(), files.selected.end());
+    if (names.empty() || !files_can_write())
+        return;
+    int dirs = 0;
+    for (auto &e : files.entries)
+        dirs += e.dir && files.selected.count(e.name);
+    std::string ask;
+    if (names.size() == 1)
+        ask = dirs ? "Delete the folder " + names[0] + " and everything in it from the card?"
+                   : "Delete " + names[0] + " from the card?";
+    else
+        ask = "Delete these " + std::to_string(names.size()) + " items from the card?" +
+              (dirs ? " Folders go with everything in them." : "");
+    files_confirm(ask, "Delete",
+                  [names]() {
+                      char err[1024] = "";
+                      int done = 0;
+                      for (auto &n : names)
+                          if (cardimg_remove(files_path(n).c_str(), err, sizeof(err)))
+                              done++;
+                          else
+                              break;
+                      files_reload();
+                      if (err[0])
+                          files_say(true, err);
+                      else
+                          files_say(false, "Deleted " + files_count(done, "item", "items") + ".");
+                  });
+}
+
+void files_fill(const char *host_dir)
+{
+    files.new_fill = host_dir;
+}
+
+void files_create(const char *chosen)
+{
+    std::string path = chosen;
+    // The save dialog asked before replacing what was chosen, but not the name with .img added.
+    bool ask = false;
+    if (!strchr(base_name(chosen), '.')) {
+        path += ".img";
+        ask = SDL_GetPathInfo(path.c_str(), nullptr);
+    }
+    if (picocalc_sim_machine_running() && picocalc_sim_opts.card_path && path == picocalc_sim_opts.card_path &&
+        sdcard_present(picocalc_sim_picocalc.sd)) {
+        files_say(true, "That image is in the PicoCalc: eject it before replacing it.");
+        return;
+    }
+    auto make = [path]() {
+        char err[1024] = "";
+        files.warnings = 0;
+        cardimg_set_warn(files_warn);
+        bool made = cardimg_create(path.c_str(), (unsigned)files.new_mb, files.new_label, err, sizeof(err));
+        bool ok = made;
+        if (made && !files.new_fill.empty())
+            ok = cardimg_add_contents(files.new_fill.c_str(), "/", err, sizeof(err));
+        int nfiles, ndirs;
+        cardimg_counts(&nfiles, &ndirs);
+        if (made && !cardimg_close(err, sizeof(err)))
+            made = ok = false;
+        cardimg_set_warn(nullptr);
+        if (!made) {
+            // The image shown before is still there to go back to.
+            files_reload();
+            files_say(true, err);
+            return;
+        }
+        files_open(path.c_str());
+        files_done(ok, err, "Made a new card with ", nfiles, ndirs);
+    };
+    if (ask)
+        files_confirm("Replace " + path + "?", "Replace", make);
+    else
+        make();
+}
+
+std::string files_size(uint64_t n)
+{
+    char s[32];
+    if (n < 1024)
+        snprintf(s, sizeof(s), "%u B", (unsigned)n);
+    else if (n < 1024 * 1024)
+        snprintf(s, sizeof(s), "%.1f KB", n / 1024.0);
+    else if (n < 1024ull * 1024 * 1024)
+        snprintf(s, sizeof(s), "%.1f MB", n / (1024.0 * 1024));
+    else
+        snprintf(s, sizeof(s), "%.1f GB", n / (1024.0 * 1024 * 1024));
+    return s;
+}
+
+std::string files_date(time_t t)
+{
+    SDL_DateTime dt;
+    if (t <= 0 || !SDL_TimeToDateTime(SDL_SECONDS_TO_NS((SDL_Time)t), &dt, true))
+        return "";
+    char s[32];
+    snprintf(s, sizeof(s), "%04d-%02d-%02d %02d:%02d", dt.year, dt.month, dt.day, dt.hour, dt.minute);
+    return s;
+}
+
+// Several files dropped at once arrive one event each, then one when the drop is over.
+bool files_drop(const SDL_Event *e)
+{
+    switch (e->type) {
+    case SDL_EVENT_DROP_BEGIN: files.dropped.clear(); return true;
+    case SDL_EVENT_DROP_FILE: files.dropped.push_back(e->drop.data); return true;
+    case SDL_EVENT_DROP_COMPLETE:
+        if (!files.dropped.empty())
+            files_add(files.dropped);
+        files.dropped.clear();
+        return true;
+    }
+    return false;
+}
+
+void files_select_click(size_t i)
+{
+    const std::string name = files.entries[i].name;
+    ImGuiIO &io = ImGui::GetIO();
+    auto at = std::find_if(files.entries.begin(), files.entries.end(),
+                           [&](const cardimg_entry_t &e) { return files.anchor == e.name; });
+    if (io.KeyShift && at != files.entries.end()) {
+        size_t a = at - files.entries.begin(), lo = std::min(a, i), hi = std::max(a, i);
+        if (!io.KeyCtrl)
+            files.selected.clear();
+        for (size_t k = lo; k <= hi; k++)
+            files.selected.insert(files.entries[k].name);
+        return;
+    }
+    if (io.KeyCtrl) {
+        if (!files.selected.erase(name))
+            files.selected.insert(name);
+    } else {
+        files.selected = {name};
+    }
+    files.anchor = name;
+}
+
+void files_start_rename()
+{
+    files.rename_from = *files.selected.begin();
+    files.name_edit = files.rename_from;
+    files.ask_name = true;
+}
+
+void files_name_popup()
+{
+    if (files.ask_name) {
+        ImGui::OpenPopup("Name");
+        files.ask_name = false;
+    }
+    if (!ImGui::BeginPopupModal("Name", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+    if (files.rename_from.empty())
+        ImGui::Text("New folder in %s", files.dir.c_str());
+    else
+        ImGui::Text("New name for %s", files.rename_from.c_str());
+    ImGui::SetNextItemWidth(320 * content_scale);
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    bool enter = ImGui::InputText("##name", &files.name_edit, ImGuiInputTextFlags_EnterReturnsTrue);
+    if ((ImGui::Button("OK") || enter) && !files.name_edit.empty()) {
+        std::string to = files.name_edit;
+        char err[1024] = "";
+        if (to.find_first_of("/\\") != std::string::npos)
+            snprintf(err, sizeof(err), "A name cannot hold / or \\.");
+        else if (to != files.rename_from && files_can_write()) {
+            if (files.rename_from.empty())
+                cardimg_mkdir(files_path(to).c_str(), err, sizeof(err));
+            else
+                cardimg_rename(files_path(files.rename_from).c_str(), files_path(to).c_str(), err, sizeof(err));
+        }
+        files_reload();
+        if (err[0]) {
+            files_say(true, err);
+        } else if (files.writable) {
+            files.selected = {to};
+            files.anchor = to;
+            files.message.clear();
+        }
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel"))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+void files_confirm_popup()
+{
+    if (files.ask_confirm) {
+        ImGui::OpenPopup("Are you sure?");
+        files.ask_confirm = false;
+    }
+    if (!ImGui::BeginPopupModal("Are you sure?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+    ImGui::PushTextWrapPos(400 * content_scale);
+    ImGui::TextUnformatted(files.confirm_text.c_str());
+    ImGui::PopTextWrapPos();
+    if (ImGui::Button(files.confirm_button.c_str())) {
+        std::function<void()> fn = std::move(files.confirm_do);
+        ImGui::CloseCurrentPopup();
+        fn();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel"))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+void files_new_popup()
+{
+    if (files.ask_new) {
+        ImGui::OpenPopup("New SD card image");
+        files.ask_new = false;
+    }
+    if (!ImGui::BeginPopupModal("New SD card image", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+    ImGui::SetNextItemWidth(160 * content_scale);
+    ImGui::InputInt("Size in MB", &files.new_mb, 64, 1024);
+    // Kept between 64 MB and SDHC's 32 GB only once typed, as 6 on the way to 64 would otherwise jump to 64.
+    if (!ImGui::IsItemActive())
+        files.new_mb = std::clamp(files.new_mb, 64, 32768);
+    ImGui::SetNextItemWidth(160 * content_scale);
+    ImGui::InputText("Label", files.new_label, sizeof(files.new_label));
+    ImGui::SetNextItemWidth(320 * content_scale);
+    ImGui::InputText("##fill", &files.new_fill);
+    ImGui::SameLine();
+    if (ImGui::Button("Folder..."))
+        pick(PICK_FILES_FILL);
+    ImGui::SameLine();
+    ImGui::TextUnformatted("Contents");
+    ImGui::PushTextWrapPos(440 * content_scale);
+    note("What this folder holds goes on the new card's root, as picocalc-sim-mkcard does it. Leave it empty "
+         "for an empty card.");
+    ImGui::PopTextWrapPos();
+    if (ImGui::Button("Create...")) {
+        ImGui::CloseCurrentPopup();
+        pick(PICK_FILES_NEW);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel"))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+void files_keys()
+{
+    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || ImGui::IsAnyItemActive() ||
+        ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+        return;
+    if (ImGui::IsKeyPressed(ImGuiKey_Backspace))
+        files_up();
+    if (ImGui::IsKeyPressed(ImGuiKey_Delete) && files.writable)
+        files_delete();
+    if (ImGui::IsKeyPressed(ImGuiKey_F2) && files.writable && files.selected.size() == 1)
+        files_start_rename();
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A))
+        for (auto &e : files.entries)
+            files.selected.insert(e.name);
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter) && files.selected.size() == 1)
+        for (auto &e : files.entries)
+            if (e.dir && files.selected.count(e.name)) {
+                files_enter(e.name);
+                break;
+            }
+}
+
+void files_table()
+{
+    float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() * 2;
+    ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter |
+                            ImGuiTableFlags_Resizable;
+    if (!ImGui::BeginTable("entries", 3, flags, ImVec2(0, -footer)))
+        return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 80 * content_scale);
+    ImGui::TableSetupColumn("Modified", ImGuiTableColumnFlags_WidthFixed, 120 * content_scale);
+    ImGui::TableHeadersRow();
+    // Entries change under the loop when a folder is opened from it.
+    std::string enter;
+    ImGuiListClipper clip;
+    clip.Begin((int)files.entries.size());
+    while (clip.Step()) {
+        for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
+            const cardimg_entry_t &e = files.entries[i];
+            ImGui::PushID(i);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            bool sel = files.selected.count(e.name) != 0;
+            std::string label = e.dir ? std::string(e.name) + "/" : e.name;
+            if (ImGui::Selectable(label.c_str(), sel, ImGuiSelectableFlags_SpanAllColumns))
+                files_select_click(i);
+            if (e.dir && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                enter = e.name;
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !sel) {
+                files.selected = {e.name};
+                files.anchor = e.name;
+            }
+            if (ImGui::BeginPopupContextItem("entry")) {
+                if (e.dir && ImGui::MenuItem("Open"))
+                    enter = e.name;
+                if (ImGui::MenuItem("Copy to a folder..."))
+                    pick(PICK_FILES_EXTRACT);
+                if (ImGui::MenuItem("Rename...", "F2", false, files.writable && files.selected.size() == 1))
+                    files_start_rename();
+                if (ImGui::MenuItem("Delete", "Del", false, files.writable))
+                    files_delete();
+                ImGui::EndPopup();
+            }
+            ImGui::TableSetColumnIndex(1);
+            if (!e.dir)
+                ImGui::TextUnformatted(files_size(e.size).c_str());
+            ImGui::TableSetColumnIndex(2);
+            ImGui::TextUnformatted(files_date(e.mtime).c_str());
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndTable();
+    if (!enter.empty())
+        files_enter(enter);
+}
+
+void files_contents()
+{
+    if (!files.chosen) {
+        files.chosen = true;
+        files.image = picocalc_sim_opts.card_path ? picocalc_sim_opts.card_path : store.card;
+        files.dir = "/";
+        files.selected.clear();
+        files.message.clear();
+        files_reload();
+    }
+    if (files_in_use() != files.in_use)
+        files_reload();
+
+    if (ImGui::Button("Open image..."))
+        pick(PICK_FILES_IMAGE);
+    ImGui::SameLine();
+    if (ImGui::Button("New image..."))
+        files.ask_new = true;
+    if (files.mounted && files.in_use) {
+        ImGui::SameLine();
+        if (ImGui::Button("Eject from the PicoCalc")) {
+            eject_card();
+            files_reload();
+        }
+    } else if (files.mounted && !card_in()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Insert in the PicoCalc")) {
+            insert_card(files.image.c_str());
+            files_reload();
+        }
+    }
+    if (files.image.empty()) {
+        note("No image is open. Open one, or make a new one, empty or from a folder.");
+    } else {
+        ImGui::TextUnformatted(files.image.c_str());
+        if (files.mounted) {
+            ImGui::TextDisabled("%s, FAT%d, %s with %s free", files.info.label[0] ? files.info.label : "No label",
+                                files.info.fat_bits, files_size(files.info.total).c_str(),
+                                files_size(files.info.free).c_str());
+            if (files.in_use)
+                note("The PicoCalc is using this card, so it can only be read here. Refresh shows what the firmware "
+                     "has written to it since.");
+            else if (!files.writable)
+                note("The image file can only be read.");
+        }
+    }
+    if (files.mounted) {
+        ImGui::BeginDisabled(files.dir == "/");
+        if (ImGui::Button("Up"))
+            files_up();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Refresh"))
+            files_reload();
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(files.dir.c_str());
+        files_table();
+        ImGui::BeginDisabled(files.selected.empty());
+        if (ImGui::Button("Copy to a folder..."))
+            pick(PICK_FILES_EXTRACT);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!files.writable);
+        ImGui::SameLine();
+        if (ImGui::Button("Add files..."))
+            pick(PICK_FILES_ADD);
+        ImGui::SameLine();
+        if (ImGui::Button("Add a folder..."))
+            pick(PICK_FILES_ADD_DIR);
+        ImGui::SameLine();
+        if (ImGui::Button("New folder")) {
+            files.rename_from.clear();
+            files.name_edit.clear();
+            files.ask_name = true;
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(files.selected.empty());
+        if (ImGui::Button("Delete"))
+            files_delete();
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+        files_keys();
+    }
+    if (!files.message.empty()) {
+        if (files.message_bad)
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
+        ImGui::TextWrapped("%s", files.message.c_str());
+        if (files.message_bad)
+            ImGui::PopStyleColor();
+    } else if (files.mounted && files.writable) {
+        note("Drop files or folders here to put them in this folder.");
+    }
+    files_name_popup();
+    files_confirm_popup();
+    files_new_popup();
+    if (files_pick(prompt_kind))
+        path_popup();
+}
+
+void files_closed()
+{
+    cardimg_close(nullptr, 0);
+    files.chosen = false;
+    files.mounted = false;
+    files.entries.clear();
+}
+
+
 // The windows of picocalc-sim's own beside the PicoCalc's: OS windows, each with a Dear ImGui context
 // of its own, so that each is as big as it needs to be whatever the LCD's scale, and their tooltips
 // are not cut off at the edge of the PicoCalc's window.
@@ -1722,22 +2468,24 @@ struct tool_window {
     const char *title;
     bool *shown;
     void (*contents)();
-    // Points wide, and whether the window fits its contents each frame rather than taking the
-    // size it is given.
-    float width;
+    // Points wide and high, and whether the window fits its contents each frame rather than
+    // taking the size it is given.
+    float width, height;
     bool fits;
-    SDL_Window *win;
-    SDL_Renderer *ren;
-    ImGuiContext *ctx;
+    void (*closed)() = nullptr;
+    SDL_Window *win = nullptr;
+    SDL_Renderer *ren = nullptr;
+    ImGuiContext *ctx = nullptr;
     // Frames laid out while hidden, so that it is first shown at the size its contents need.
-    int frames;
+    int frames = 0;
 };
 
 tool_window tools[] = {
-    {"Settings", &show_settings, settings_contents, 520, true, nullptr, nullptr, nullptr, 0},
-    {"Log", &show_log, log_contents, 560, false, nullptr, nullptr, nullptr, 0},
-    {"Keyboard", &show_keys, keys_contents, 480, true, nullptr, nullptr, nullptr, 0},
-    {"About picocalc-sim", &show_about, about_contents, 420, true, nullptr, nullptr, nullptr, 0},
+    {"Settings", &show_settings, settings_contents, 520, 240, true},
+    {"Log", &show_log, log_contents, 560, 240, false},
+    {"Keyboard", &show_keys, keys_contents, 480, 240, true},
+    {"About picocalc-sim", &show_about, about_contents, 420, 240, true},
+    {"SD card files", &show_files, files_contents, 640, 460, false, files_closed},
 };
 
 ImGuiContext *main_ctx;
@@ -1765,7 +2513,7 @@ void open_tool(tool_window &t)
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, t.title);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, (Sint64)(t.width * content_scale));
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, (Sint64)(240 * content_scale));
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, (Sint64)(t.height * content_scale));
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, !t.fits);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
@@ -1902,8 +2650,11 @@ void tool_frames()
     for (auto &t : tools) {
         if (*t.shown && !t.win)
             open_tool(t);
-        else if (!*t.shown && t.win)
+        else if (!*t.shown && t.win) {
             close_tool(t);
+            if (t.closed)
+                t.closed();
+        }
         if (t.win)
             tool_frame(t);
     }
@@ -1919,8 +2670,9 @@ tool_window *tool_for(SDL_Window *w)
 
 SDL_Window *dialog_parent(int kind)
 {
-    if (settings_pick(kind) && tools[0].win)
-        return tools[0].win;
+    for (auto &t : tools)
+        if (t.win && ((t.shown == &show_settings && settings_pick(kind)) || (t.shown == &show_files && files_pick(kind))))
+            return t.win;
     return window;
 }
 
@@ -1984,8 +2736,11 @@ void ui_shutdown(void)
     if (save_at)
         picocalc_sim_settings_save();
     for (auto &t : tools)
-        if (t.win)
+        if (t.win) {
             close_tool(t);
+            if (t.closed)
+                t.closed();
+        }
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
@@ -2007,7 +2762,13 @@ bool ui_event(const SDL_Event *e)
 {
     if (e->type == dialog_event) {
         char *path = (char *)e->user.data1;
-        if (path) {
+        if (path && e->user.code == PICK_FILES_ADD) {
+            std::vector<std::string> all;
+            for (const char *p = path; *p; p += strlen(p) + 1)
+                all.push_back(p);
+            files_add(all);
+            SDL_free(path);
+        } else if (path) {
             chose(e->user.code, path);
             SDL_free(path);
         } else if (e->user.data2) {
@@ -2021,6 +2782,11 @@ bool ui_event(const SDL_Event *e)
     if (tool_window *t = tool_for(SDL_GetWindowFromEvent(e))) {
         if (e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
             *t->shown = false;
+        if (t->shown == &show_files && files_drop(e))
+            return true;
+        // Something dropped on the other windows goes to the PicoCalc, as if dropped on its own.
+        if (e->type == SDL_EVENT_DROP_FILE)
+            return false;
         ImGui::SetCurrentContext(t->ctx);
         ImGui_ImplSDL3_ProcessEvent(e);
         ImGui::SetCurrentContext(main_ctx);
@@ -2199,7 +2965,7 @@ float ui_frame(void)
         stopped_panel();
     screenshot_note();
     erase_popup();
-    if (!(settings_pick(prompt_kind) && tools[0].win))
+    if (dialog_parent(prompt_kind) == window)
         path_popup();
     ImGui::Render();
     return menu_height * SDL_GetWindowPixelDensity(window);

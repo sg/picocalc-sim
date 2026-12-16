@@ -1,5 +1,4 @@
 #include <dirent.h>
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -10,7 +9,7 @@ int walk_tree(const char *host_dir, const char *rel_dir, walk_fn fn, void *ctx)
 {
     DIR *d = opendir(host_dir);
     if (!d) {
-        fprintf(stderr, "mkcard: %s: %s\n", host_dir, strerror(errno));
+        fn(ctx, WALK_ERROR, host_dir, rel_dir, 0);
         return -1;
     }
     int rc = 0;

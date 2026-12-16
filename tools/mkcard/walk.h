@@ -5,7 +5,8 @@
 
 // Kept apart from FatFs, whose DIR type collides with POSIX <dirent.h>.
 
-typedef enum { WALK_FILE, WALK_DIR_ENTER, WALK_DIR_LEAVE } walk_event_t;
+// WALK_ERROR is a folder that could not be read, with errno saying why.
+typedef enum { WALK_FILE, WALK_DIR_ENTER, WALK_DIR_LEAVE, WALK_ERROR } walk_event_t;
 
 typedef int (*walk_fn)(void *ctx, walk_event_t event, const char *host_path, const char *rel_path, time_t mtime);
 

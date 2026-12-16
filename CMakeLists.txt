@@ -134,7 +134,7 @@ endif()
 if(PICOCALC_SIM_HAVE_SDL)
     target_sources(picocalc_sim_objs PRIVATE frontend/ui.cpp)
     target_compile_definitions(picocalc_sim_objs PRIVATE PICOCALC_SIM_HAVE_SDL=1)
-    target_link_libraries(picocalc_sim_objs PUBLIC picocalc_sim_imgui)
+    target_link_libraries(picocalc_sim_objs PUBLIC picocalc_sim_imgui picocalc_sim_cardimg)
     # the C++ runtime goes into the binary, which then still needs nothing beyond the C library
     if(NOT WIN32 AND NOT APPLE)
         target_link_options(picocalc_sim_objs PUBLIC -static-libstdc++ -static-libgcc)
