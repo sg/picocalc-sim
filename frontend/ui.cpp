@@ -308,17 +308,48 @@ void eject_card()
     picocalc_sim_log("SD card ejected");
 }
 
-void flash_uf2(const char *path)
+// The UF2 that Reflash writes again: the one given on the command line, or the last one flashed
+// here, with its size and time when it was flashed or last seen to change.
+struct {
+    std::string path;
+    Sint64 size = -1;
+    SDL_Time mtime = 0;
+    // Seen to change at the last check, so it is flashed once a check finds it settled.
+    bool changing = false;
+    Uint64 next_check = 0;
+} reload;
+
+bool file_stamp(const char *path, Sint64 *size, SDL_Time *mtime)
 {
-    if (!picocalc_sim_machine_running()) {
-        picocalc_sim_log("the machine is not running, so %s cannot be flashed", path);
-        return;
-    }
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE)
+        return false;
+    *size = (Sint64)info.size;
+    *mtime = info.modify_time;
+    return true;
+}
+
+void remember_uf2(const std::string &path)
+{
+    reload.path = path;
+    reload.changing = false;
+    file_stamp(path.c_str(), &reload.size, &reload.mtime);
+}
+
+bool flash_uf2(const char *path, char *why = nullptr, size_t whylen = 0)
+{
     char err[256];
-    if (picocalc_sim_flash_uf2(path, err, sizeof(err)))
+    if (!picocalc_sim_machine_running())
+        snprintf(err, sizeof(err), "the machine is not running, so %s cannot be flashed", path);
+    else if (picocalc_sim_flash_uf2(path, err, sizeof(err))) {
         picocalc_sim_log("flashing %s", path);
-    else
-        picocalc_sim_log("%s", err);
+        remember_uf2(std::string(path));
+        return true;
+    }
+    picocalc_sim_log("%s", err);
+    if (why)
+        snprintf(why, whylen, "%s", err);
+    return false;
 }
 
 void record(const char *path)
@@ -863,6 +894,16 @@ void menu_bar()
             pick(PICK_UF2);
         tip("Writes it into flash as the BOOTSEL drive would, then resets; with a boot ROM's drive "
             "mounted on the USB cable, copies it onto that drive for the ROM to write");
+        std::string again = reload.path.empty() ? std::string("Flash again###again")
+                                                : "Flash " + std::string(base_name(reload.path.c_str())) +
+                                                      " again###again";
+        if (ImGui::MenuItem(again.c_str(), "Ctrl+F12", false, running && !reload.path.empty()))
+            ui_reflash();
+        tip("Flashes the UF2 given on the command line, or the last one flashed, again from its file, "
+            "as after rebuilding it");
+        if (ImGui::MenuItem("Flash it again when it changes", nullptr, &picocalc_sim_opts.watch))
+            remember_on("watch", picocalc_sim_opts.watch);
+        tip("Looks at the file twice a second, and flashes it once a build has finished rewriting it");
         if (ImGui::MenuItem("Erase flash and restart..."))
             ask_erase = true;
         ImGui::Separator();
@@ -1610,6 +1651,8 @@ void ui_init(SDL_Window *w, SDL_Renderer *r)
     for (int u = 0; u < 2; u++)
         if (picocalc_sim_opts.uart_tcp[u])
             uart_tcp_edit[u] = picocalc_sim_opts.uart_tcp[u];
+    if (picocalc_sim_opts.uf2_path)
+        remember_uf2(picocalc_sim_opts.uf2_path);
 
     // The menu bar's height is only known from a frame laid out with the fonts.
     ImGui_ImplSDLRenderer3_NewFrame();
@@ -1707,6 +1750,44 @@ void ui_screenshot(void)
     shot_note.until = SDL_GetTicks() + (shot_note.ok ? 4000 : 8000);
 }
 
+void reflash(const char *done)
+{
+    char why[256] = "";
+    std::string path = reload.path;
+    if (path.empty())
+        snprintf(why, sizeof(why), "no UF2 has been flashed yet");
+    shot_note.ok = !path.empty() && flash_uf2(path.c_str(), why, sizeof(why));
+    shot_note.path = path;
+    shot_note.title = shot_note.ok ? done : std::string("Could not flash it again: ") + why;
+    shot_note.until = SDL_GetTicks() + (shot_note.ok ? 3000 : 8000);
+}
+
+void ui_reflash(void)
+{
+    reflash("Flashed again");
+}
+
+// Twice a second, while watching is on; a file being rewritten is left until a check finds its size
+// and time unchanged, and one that is missing, as while a build replaces it, is checked again later.
+void watch_uf2()
+{
+    if (!picocalc_sim_opts.watch || reload.path.empty() || SDL_GetTicks() < reload.next_check)
+        return;
+    reload.next_check = SDL_GetTicks() + 500;
+    Sint64 size;
+    SDL_Time mtime;
+    if (!file_stamp(reload.path.c_str(), &size, &mtime))
+        return;
+    if (size != reload.size || mtime != reload.mtime) {
+        reload.size = size;
+        reload.mtime = mtime;
+        reload.changing = true;
+    } else if (reload.changing) {
+        reload.changing = false;
+        reflash("Changed, so flashed again");
+    }
+}
+
 // Programs that paste an image take PNG or BMP. SDL puts only the first image format offered on the
 // Windows clipboard, and nearly every Windows program pastes BMP.
 void ui_copy_screen(void)
@@ -1774,6 +1855,7 @@ float ui_frame(void)
         save_at = 0;
         picocalc_sim_settings_save();
     }
+    watch_uf2();
     menu_bar();
     if (show_terminal)
         terminal_panel();

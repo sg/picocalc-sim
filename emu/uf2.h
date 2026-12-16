@@ -25,6 +25,9 @@ typedef struct {
     size_t count;
     uint32_t family;
     bool ram;
+    // Blocks the file's own block counts say it should have but it lacks, as in a file a build is
+    // still writing.
+    size_t missing;
 } uf2_file_t;
 
 bool uf2_load(const char *path, uf2_file_t *out, char *err, size_t errlen);

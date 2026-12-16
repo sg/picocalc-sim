@@ -348,6 +348,8 @@ int picocalc_sim_frontend_sdl_run(void)
                     ui_copy_screen();
                 else if (e.key.key == SDLK_F11)
                     ui_screenshot();
+                else if (e.key.key == SDLK_F12 && (e.key.mod & SDL_KMOD_CTRL))
+                    ui_reflash();
                 else if (e.key.key == SDLK_F12) {
                     // The BOOTSEL button on the Pico, held while the reset button is pressed.
                     picocalc_sim_bootsel_button((e.key.mod & SDL_KMOD_SHIFT) != 0);

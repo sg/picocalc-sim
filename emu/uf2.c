@@ -56,11 +56,27 @@ bool uf2_load(const char *path, uf2_file_t *out, char *err, size_t errlen)
     }
     uint8_t b[512];
     size_t cap = 0;
+    // Blocks are numbered within a run that shares a family and a block count.
+    struct run {
+        uint32_t family, total, seen;
+    } runs[16];
+    int nruns = 0;
     while (fread(b, 1, 512, f) == 512) {
         if (rd32le(b) != UF2_MAGIC0 || rd32le(b + 4) != UF2_MAGIC1 || rd32le(b + 508) != UF2_MAGIC_END)
             continue;
         uint32_t flags = rd32le(b + 8), addr = rd32le(b + 12), len = rd32le(b + 16);
-        uint32_t family = (flags & UF2_FLAG_FAMILY_ID) ? rd32le(b + 28) : 0;
+        uint32_t family = (flags & UF2_FLAG_FAMILY_ID) ? rd32le(b + 28) : 0, total = rd32le(b + 24);
+        // The RP2350-E10 workaround block claims a second block that never comes, so that the boot
+        // ROM never takes it for a whole download.
+        if (!(family == UF2_FAMILY_ABSOLUTE && addr >= 0x10ffff00u)) {
+            int r = 0;
+            while (r < nruns && !(runs[r].family == family && runs[r].total == total))
+                r++;
+            if (r == nruns && nruns < 16)
+                runs[nruns++] = (struct run){family, total, 0};
+            if (r < nruns)
+                runs[r].seen++;
+        }
         if ((flags & UF2_FLAG_NOT_MAIN_FLASH) || len > 256)
             continue;
         if (out->count == cap) {
@@ -81,6 +97,9 @@ bool uf2_load(const char *path, uf2_file_t *out, char *err, size_t errlen)
             out->ram = true;
     }
     fclose(f);
+    for (int r = 0; r < nruns; r++)
+        if (runs[r].seen < runs[r].total)
+            out->missing += runs[r].total - runs[r].seen;
     if (!out->count) {
         snprintf(err, errlen, "%s is not a UF2 file", path);
         return false;

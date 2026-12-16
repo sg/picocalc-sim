@@ -25,6 +25,13 @@ on. The board is taken from the image's binary info (`pico2`, `pico2_w`,
 a board isn't specified in either, the application uses the board it last ran (see [Settings file](#settings-file)), and otherwise
 `pico2`.
 
+In the window, Machine › Flash NAME again (Ctrl+F12) writes the UF2 given on the command line, or
+the last one flashed from the menu or dropped on the window, again from its file, as after
+rebuilding it. With Machine › Flash it again when it changes (`--watch`), picocalc-sim looks at the
+file twice a second and flashes it once a build has finished rewriting it, saying so over the LCD.
+A UF2 that lacks some of the blocks its own block counts call for, as one still being written does,
+is refused there and by Flash UF2.
+
 Each board's flash persists in `~/.local/share/picocalc-sim/BOARD.flash` (`--flash FILE` to choose,
 `--flash none` to keep it only in memory until picocalc-sim exits, `--erase-flash` to start blank).
 The SD card is loaded from `~/.local/share/picocalc-sim/sd.img` if it exists, or `--card IMAGE`:
@@ -310,7 +317,7 @@ chords its keyboard controller uses for them:
 | Pause | Shift+Esc (Brk) |
 | F6-F10 | Shift+F1-F5 |
 | **F11** | screenshot of the LCD, into the screenshot folder; **Shift+F11** copies the LCD to the clipboard (emulator only) |
-| **F12** | the Pico's reset; **Shift+F12** resets into BOOTSEL |
+| **F12** | the Pico's reset; **Shift+F12** resets into BOOTSEL; **Ctrl+F12** flashes the UF2 again from its file |
 
 Drop a UF2 file on the window to flash it, or a `.img` file to insert it as the SD card. Holding a
 key currently does not auto-repeat, as on the real keyboard. Key mapping assumes a US layout. On Windows,
@@ -330,8 +337,9 @@ without quitting:
   the same with F1 held for the first 3 emulated seconds, for a boot loader's menu; Push RESET btn
   (F12), the Pico's own reset, which leaves the keyboard controller, LCD and card as they are; Push
   BOOTSEL btn (Shift+F12), that reset with the Pico's BOOTSEL button held; Power OFF, which reads
-  Power ON while the PicoCalc is off; Flash UF2 (as BOOTSEL's drive would), Erase flash and restart,
-  Settings, and Quit.
+  Power ON while the PicoCalc is off; Flash UF2 (as BOOTSEL's drive would), Flash NAME again
+  (Ctrl+F12) and Flash it again when it changes (see [Running firmware](#running-firmware)), Erase
+  flash and restart, Settings, and Quit.
 - **SD card**: insert an image, or eject the one in the slot. A card has to be ejected before
   another goes in, as the firmware may still hold the old card's tables.
 - **Sound**: mute, volume, and recording to a WAV file from now on.
@@ -377,12 +385,12 @@ scale = 3
 The keys are `board`, `rom`, `rp2350-rom` (`A4`, `A2`, `stand-in` or a file), `flash` (a file,
 `none` or `default`), `card` (an image or `none`), `fast`, `unthrottled`, `trace`, `console`,
 `no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `terminal` (`usb`, `uart0`, `uart1`
-or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `battery`, `charging`, `volume`, `mute`, `scale` and
-`screenshot-dir`; switches take `on` or `off`. An option
-given on the command line wins for that run and is not written to the file unless it is then changed
-in the window; the board is the exception, as the one last run is always kept. picocalc-sim rewrites
-the file as settings change, keeping keys it does not know but not comments. Headless runs ignore
-it, so scripts and CI see only their own options.
+or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `watch`, `battery`, `charging`, `volume`, `mute`,
+`scale` and `screenshot-dir`; switches take `on` or `off`. An option given on the command line wins
+for that run and is not written to the file unless it is then changed in the window; the board is
+the exception, as the one last run is always kept. picocalc-sim rewrites the file as settings
+change, keeping keys it does not know but not comments. Headless runs ignore it, so scripts and CI
+see only their own options.
 
 ### Options
 
@@ -392,6 +400,7 @@ it, so scripts and CI see only their own options.
 | `--rom FILE` | the RP2040 boot ROM, as an ELF file or a 16 KB image (see [RP2040 boards](#rp2040-boards)) |
 | `--rp2350-rom A4\|A2\|stand-in\|FILE` | the RP2350 boot ROM: Raspberry Pi's A4 (the default) or A2, built in, picocalc-sim's stand-in, or a file (see [RP2350 boot ROM](#rp2350-boot-rom)) |
 | `-f`, `--flash FILE` | flash image to use and keep |
+| `--watch` | in the window, flash the UF2 again whenever its file changes, as after a rebuild |
 | `-c`, `--card IMAGE` / `--no-card` | SD card image, or an empty slot |
 | `--console` | print UART0 output, as a serial adapter on the PicoCalc's header would show |
 | `--fast` | SPI, I2C and UART transfers complete instantly |
@@ -432,8 +441,9 @@ machine and starts it again as a fresh launch with the same options would, so th
 the command line is written again and the card stays in the slot (unlike the menu's Restart).
 `usb on` and `usb off` plug the USB cable in and pull it out, `usb send TEXT` sends text (with
 `type`'s escapes, plus `\r`) to the firmware's USB serial port, which `--usb-console` opens, and
-`usb copy FILE` copies a UF2 onto a boot ROM's drive once it is mounted. `uart0 send TEXT` and
-`uart1 send TEXT` send text to a UART at its baud rate. `quit N` sets the exit code.
+`usb copy FILE` copies a UF2 onto a boot ROM's drive once it is mounted. `flash FILE` flashes a UF2
+as dropping it on the window does. `uart0 send TEXT` and `uart1 send TEXT` send text to a UART at
+its baud rate. `quit N` sets the exit code.
 
 ## How it works
 
@@ -623,6 +633,9 @@ a UF2 to a quarter of the device's speed.
 frames still going out, and checks that a timer alarm queued after it still fires
 (`ci/reset-test.sh`). Resetting a UART, SPI, I2C, DMA or PIO block that way once cut the chip's list
 of events short, and the emulator crashed.
+
+`ci/flash-again-test.sh` starts `tests/resets`, has a script flash a copy of `tests/uart` cut short,
+which must be refused, and then the whole file, which must replace it.
 
 `tests/uart` checks that input sent to UART0 and UART1 by `tests/uart/uart.pcs` arrives a character
 time apart at 115200 and 9600 baud (`ci/uart-test.sh`). `ci/uart-tcp-test.sh` sends the same input

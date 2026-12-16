@@ -63,6 +63,8 @@ typedef struct picocalc_sim_options {
     int terminal;
     // [ADDR:]PORT of a TCP server for each UART's far end, or NULL.
     const char *uart_tcp[2];
+    // In the window, flash the UF2 again whenever its file changes.
+    bool watch;
     const char *wifi_aps[16];
     int wifi_ap_count;
     const char *forwards[16];

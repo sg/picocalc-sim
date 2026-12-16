@@ -31,6 +31,8 @@ static void usage(const char *argv0)
            "                         ~/.local/share/picocalc-sim/BOARD.flash; 'none' for one kept in\n"
            "                         memory until picocalc-sim exits)\n"
            "      --erase-flash      start with erased flash\n"
+           "      --watch            in the window, flash the UF2 again whenever its file changes, as\n"
+           "                         when a build rewrites it\n"
            "  -c, --card IMAGE       SD card image (default ~/.local/share/picocalc-sim/sd.img if it\n"
            "                         exists)\n"
            "      --no-card          start with the card slot empty\n"
@@ -74,10 +76,11 @@ static void usage(const char *argv0)
            "\n"
            "In the window, the menus change these settings and restart the machine. F11 saves a\n"
            "screenshot, Shift+F11 copies the LCD to the clipboard, F12 is the reset button, Shift+F12\n"
-           "resets into BOOTSEL, and dropping a UF2 file on the window flashes it (a .img file goes in as\n"
-           "the SD card). PgUp, PgDn, Home, End, Insert and Pause are sent as the Shift chords the\n"
-           "PicoCalc keyboard uses. What the window changes is saved in settings.ini in the data directory\n"
-           "for its next launch, where an option given here overrides it; headless runs ignore that file.\n",
+           "resets into BOOTSEL, Ctrl+F12 flashes the UF2 again, and dropping a UF2 file on the window\n"
+           "flashes it (a .img file goes in as the SD card). PgUp, PgDn, Home, End, Insert and Pause are\n"
+           "sent as the Shift chords the PicoCalc keyboard uses. What the window changes is saved in\n"
+           "settings.ini in the data directory for its next launch, where an option given here overrides\n"
+           "it; headless runs ignore that file.\n",
            argv0);
 }
 
@@ -134,6 +137,7 @@ int main(int argc, char **argv)
         OPT_USBIP,
         OPT_UART0_TCP,
         OPT_UART1_TCP,
+        OPT_WATCH,
         OPT_VOLUME,
         OPT_MUTE,
         OPT_WAV,
@@ -169,6 +173,7 @@ int main(int argc, char **argv)
         {"usbip", required_argument, NULL, OPT_USBIP},
         {"uart0-tcp", required_argument, NULL, OPT_UART0_TCP},
         {"uart1-tcp", required_argument, NULL, OPT_UART1_TCP},
+        {"watch", no_argument, NULL, OPT_WATCH},
         {"volume", required_argument, NULL, OPT_VOLUME},
         {"mute", no_argument, NULL, OPT_MUTE},
         {"wav", required_argument, NULL, OPT_WAV},
@@ -239,6 +244,7 @@ int main(int argc, char **argv)
             }
             picocalc_sim_opts.uart_tcp[opt - OPT_UART0_TCP] = optarg;
             break;
+        case OPT_WATCH: picocalc_sim_opts.watch = true; break;
         case OPT_VOLUME: {
             int v = atoi(optarg);
             picocalc_sim_opts.volume = v < 0 ? 0 : v > 100 ? 100 : v;

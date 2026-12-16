@@ -25,6 +25,8 @@ void ui_drop_file(const char *path);
 void ui_screenshot(void);
 // Puts the LCD's image on the clipboard and says so over the LCD.
 void ui_copy_screen(void);
+// Flashes the UF2 given on the command line, or the last one flashed, again from its file.
+void ui_reflash(void);
 // Must come before every restart, so that a failed one can show what went wrong.
 void ui_restarting(void);
 // True once after Restart + F1 is chosen, for the restart it asked for to hold the key.

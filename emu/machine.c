@@ -341,7 +341,12 @@ bool picocalc_sim_flash_uf2(const char *path, char *err, size_t errlen)
     uf2_file_t f;
     if (!uf2_load(path, &f, err, errlen))
         return false;
+    size_t missing = f.missing;
     uf2_free(&f);
+    if (missing) {
+        snprintf(err, errlen, "%s lacks %zu of its blocks, as if it were still being written", path, missing);
+        return false;
+    }
     pthread_mutex_lock(&uf2_lock);
     snprintf(pending_uf2, sizeof(pending_uf2), "%s", path);
     pthread_mutex_unlock(&uf2_lock);
