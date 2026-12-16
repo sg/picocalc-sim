@@ -55,6 +55,7 @@ static void usage(const char *argv0)
            "      --volume PCT       loudness of the sound in the window (default 50)\n"
            "      --mute             no sound in the window\n"
            "      --wav FILE         record the sound to FILE (48 kHz stereo WAV) in emulated time\n"
+           "      --gif FILE         record the LCD to FILE as an animated GIF in emulated time\n"
            "      --wifi-ap SSID[:PASSWORD]\n"
            "                         a virtual access point for scans and joins; repeat for more. Without\n"
            "                         one, any network name and password the firmware tries will join\n"
@@ -81,12 +82,13 @@ static void usage(const char *argv0)
            "      --trace            log faults, unknown ROM calls and bus errors\n"
            "\n"
            "In the window, the menus change these settings and restart the machine. F11 saves a\n"
-           "screenshot, Shift+F11 copies the LCD to the clipboard, Ctrl+F11 shows the screen only or\n"
-           "the menus again, F12 is the reset button, Shift+F12 resets into BOOTSEL, Ctrl+F12 flashes\n"
-           "the UF2 again, and dropping a UF2 file on the window flashes it (a .img file goes in as the\n"
-           "SD card). PgUp, PgDn, Home, End, Insert and Pause are sent as the Shift chords the PicoCalc\n"
-           "keyboard uses. What the window changes is saved in settings.ini in the data directory for its\n"
-           "next launch, where an option given here overrides it; headless runs ignore that file.\n",
+           "screenshot, Shift+F11 copies the LCD to the clipboard, Ctrl+Shift+F11 starts or stops\n"
+           "recording it as a GIF, Ctrl+F11 shows the screen only or the menus again, F12 is the reset\n"
+           "button, Shift+F12 resets into BOOTSEL, Ctrl+F12 flashes the UF2 again, and dropping a UF2\n"
+           "file on the window flashes it (a .img file goes in as the SD card). PgUp, PgDn, Home, End,\n"
+           "Insert and Pause are sent as the Shift chords the PicoCalc keyboard uses. What the window\n"
+           "changes is saved in settings.ini in the data directory for its next launch, where an option\n"
+           "given here overrides it; headless runs ignore that file.\n",
            argv0);
 }
 
@@ -150,6 +152,7 @@ int main(int argc, char **argv)
         OPT_VOLUME,
         OPT_MUTE,
         OPT_WAV,
+        OPT_GIF,
         OPT_ROM,
         OPT_RP2350_ROM,
     };
@@ -189,6 +192,7 @@ int main(int argc, char **argv)
         {"volume", required_argument, NULL, OPT_VOLUME},
         {"mute", no_argument, NULL, OPT_MUTE},
         {"wav", required_argument, NULL, OPT_WAV},
+        {"gif", required_argument, NULL, OPT_GIF},
         {"help", no_argument, NULL, 'h'},
         {NULL, 0, NULL, 0},
     };
@@ -276,6 +280,7 @@ int main(int argc, char **argv)
         }
         case OPT_MUTE: picocalc_sim_opts.mute = true; break;
         case OPT_WAV: picocalc_sim_opts.wav_path = optarg; break;
+        case OPT_GIF: picocalc_sim_opts.gif_path = optarg; break;
         case 'h': usage(argv[0]); return 0;
         default: usage(argv[0]); return 2;
         }

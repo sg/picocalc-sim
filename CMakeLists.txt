@@ -88,6 +88,7 @@ add_library(picocalc_sim_objs OBJECT
     sim/net/tcp.c
     sim/devices/audio.c
     sim/devices/esp_psram.c
+    sim/devices/lcd_gif.c
     sim/devices/picocalc_board.c
     sim/devices/sdcard.c
     sim/devices/southbridge.c

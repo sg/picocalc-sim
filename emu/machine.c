@@ -535,6 +535,7 @@ static void *machine_main(void *arg)
         atomic_store(&usb_boot, chip.real_rom && chip.core[0].ns && chip.core[0].r[15] < 0x8000u);
         pinwave_advance(&chip);
         pl011_tx_release(&chip, false);
+        picocalc_board_slice();
         if (restart_at_ps && chip.now >= restart_at_ps) {
             restart_at_ps = 0;
             picocalc_sim_request_restart();
@@ -668,6 +669,7 @@ static bool start(uf2_file_t *f)
     if (atomic_exchange(&power_on, false)) {
         picocalc_sim_opts.uf2_path = NULL;
         picocalc_sim_opts.wav_path = NULL;
+        picocalc_sim_opts.gif_path = NULL;
         picocalc_sim_opts.erase_flash = false;
     }
     set_state(PICOCALC_SIM_RUNNING, "");

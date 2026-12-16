@@ -74,6 +74,7 @@ typedef struct picocalc_sim_options {
     const char *forwards[16];
     int forward_count;
     const char *wav_path;
+    const char *gif_path;
     bool mute;
     int volume;
 } picocalc_sim_options_t;

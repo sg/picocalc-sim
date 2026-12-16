@@ -29,6 +29,8 @@ void ui_copy_screen(void);
 void ui_reflash(void);
 // Shows the LCD alone, without the menu bar and terminal, or shows them again.
 void ui_toggle_screen_only(void);
+// Starts recording the LCD to a GIF in the screenshot folder, or stops and saves it.
+void ui_record_gif(void);
 // Must come before every restart, so that a failed one can show what went wrong.
 void ui_restarting(void);
 // True once after Restart + F1 is chosen, for the restart it asked for to hold the key.

@@ -226,7 +226,7 @@ bool picocalc_sim_screenshot(const char *path, char *why, size_t whylen)
     return false;
 }
 
-bool picocalc_sim_screenshot_auto(char *path, size_t pathlen, char *why, size_t whylen)
+void picocalc_sim_shot_path(char *path, size_t pathlen, const char *ext)
 {
     static int counter;
     const char *dir = picocalc_sim_opts.screenshot_dir && *picocalc_sim_opts.screenshot_dir
@@ -259,7 +259,12 @@ bool picocalc_sim_screenshot_auto(char *path, size_t pathlen, char *why, size_t 
     localtime_r(&now, &tm);
     char stamp[32];
     strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-    snprintf(path, pathlen, "%s%spicocalc-%s-%d.png", dir, sep, stamp, ++counter);
+    snprintf(path, pathlen, "%s%spicocalc-%s-%d.%s", dir, sep, stamp, ++counter, ext);
+}
+
+bool picocalc_sim_screenshot_auto(char *path, size_t pathlen, char *why, size_t whylen)
+{
+    picocalc_sim_shot_path(path, pathlen, "png");
     return picocalc_sim_screenshot(path, why, whylen);
 }
 

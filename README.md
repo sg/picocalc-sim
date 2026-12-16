@@ -316,7 +316,7 @@ chords its keyboard controller uses for them:
 | Insert | Shift+Enter |
 | Pause | Shift+Esc (Brk) |
 | F6-F10 | Shift+F1-F5 |
-| **F11** | screenshot of the LCD, into the screenshot folder; **Shift+F11** copies the LCD to the clipboard, **Ctrl+F11** shows the LCD alone or the menus again (emulator only) |
+| **F11** | screenshot of the LCD, into the screenshot folder; **Shift+F11** copies the LCD to the clipboard, **Ctrl+Shift+F11** starts or stops recording it as a GIF, **Ctrl+F11** shows the LCD alone or the menus again (emulator only) |
 | **F12** | the Pico's reset; **Shift+F12** resets into BOOTSEL; **Ctrl+F12** flashes the UF2 again from its file |
 
 Drop a UF2 file on the window to flash it, or a `.img` file to insert it as the SD card. Holding a
@@ -344,17 +344,22 @@ without quitting:
   another goes in, as the firmware may still hold the old card's tables.
 - **Sound**: mute, volume, and recording to a WAV file from now on.
 - **View**: window scale from 1x to 4x in half steps, screenshot (F11), copy screen (Shift+F11),
-  screen only (Ctrl+F11), which leaves out the menu bar and terminal so the window is the LCD alone
-  and a right-click on it brings up the menus, always on top, a log of picocalc-sim's messages, and
-  the terminal on the USB serial port, UART0 or UART1 (see [USB](#usb) and [UART](#uart)). The LCD
-  fills the window as it is resized: at a whole multiple of its 320 pixels each LCD pixel is a
-  square of screen pixels, and at any other size SDL's pixel-art scaling keeps every LCD pixel the
-  same size, blending only the screen pixel where two meet (SDL's software renderer, used where
-  there is no GPU, has no such scaling and draws some LCD pixels a screen pixel wider than others).
-  A screenshot is saved as `picocalc-DATE-TIME-N.png`, and a notice over the LCD gives its file name
-  and full path for a few seconds, or why it could not be saved. Copy screen puts the same 320x320
-  image on the clipboard as PNG and BMP, for pasting into a document or image editor; on Windows
-  programs get the BMP.
+  record GIF (Ctrl+Shift+F11), screen only (Ctrl+F11), which leaves out the menu bar and terminal so
+  the window is the LCD alone and a right-click on it brings up the menus, always on top, a log of
+  picocalc-sim's messages, and the terminal on the USB serial port, UART0 or UART1 (see [USB](#usb)
+  and [UART](#uart)). The LCD fills the window as it is resized: at a whole multiple of its 320
+  pixels each LCD pixel is a square of screen pixels, and at any other size SDL's pixel-art scaling
+  keeps every LCD pixel the same size, blending only the screen pixel where two meet (SDL's software
+  renderer, used where there is no GPU, has no such scaling and draws some LCD pixels a screen pixel
+  wider than others). A screenshot is saved as `picocalc-DATE-TIME-N.png`, and a notice over the LCD
+  gives its file name and full path for a few seconds, or why it could not be saved. Copy screen
+  puts the same 320x320 image on the clipboard as PNG and BMP, for pasting into a document or image
+  editor; on Windows programs get the BMP. Record GIF saves `picocalc-DATE-TIME-N.gif` in the same
+  folder when it is stopped, or when the machine restarts or quits. It looks at the LCD every 20 ms
+  of emulated time and keeps a frame whenever it has changed, so the GIF plays at the PicoCalc's own
+  pace however fast the emulation ran, and `--gif FILE` does the same from the command line,
+  headless too. A frame whose changed pixels hold more than 255 colours, such as a photo or the
+  panel's power-on noise, keeps fewer bits of each colour.
 
 Settings, the Log, Keyboard and About open in windows of their own that stay above the PicoCalc's,
 beside it where the screen has room, so they are as big as they need to be at any scale. Settings
@@ -363,9 +368,9 @@ the radio, access points and port forwards, which take effect at the next restar
 the UART0 console, the UARTs' TCP servers, the USB cable, the battery and how long it lasts, sound
 and the screenshot folder, which take effect at once.
 Restart is the PicoCalc's power switch: each board's flash keeps what it holds (one board's flash is
-not another's, as if the Pico were swapped), and the UF2, `--erase-flash` and `--wav` from the
-command line apply only to the first start. If the machine cannot start (e.g., a missing boot ROM
-or a port already in use) the window shows why and waits for the settings to be fixed.
+not another's, as if the Pico were swapped), and the UF2, `--erase-flash`, `--wav` and `--gif` from
+the command line apply only to the first start. If the machine cannot start (e.g., a missing boot
+ROM or a port already in use) the window shows why and waits for the settings to be fixed.
 
 ### Settings file
 
@@ -414,6 +419,7 @@ comments. Headless runs ignore it, so scripts and CI see only their own options.
 | `--always-on-top` | keep the window above other windows |
 | `--volume PCT` / `--mute` | loudness of the window's sound (default 50), or none |
 | `--wav FILE` | record the sound as a 48 kHz stereo WAV, in emulated time |
+| `--gif FILE` | record the LCD as an animated GIF, in emulated time |
 | `--wifi-ap SSID[:PASSWORD]` | a virtual access point (repeatable); without one, any network joins |
 | `--forward [ADDR:]HOSTPORT:PORT` | let host connections to HOSTPORT reach the firmware's TCP PORT (repeatable) |
 | `--no-wifi` | leave the W boards' radio out |
@@ -645,6 +651,11 @@ which must be refused, and then the whole file, which must replace it.
 `tests/battery` prints the battery level the keyboard controller reports once a second, and
 `ci/battery-test.sh` checks that it holds still by default, runs down and charges at the rate
 `--battery-life` sets, stops at empty, and carries on from where it was across a restart.
+
+`tests/lcd` draws the panel's power-on noise, then red, a white square, the square moved and blue,
+100 ms apart. `ci/gif-test.sh` records it with `--gif`, unthrottled and at the PicoCalc's own pace,
+and `ci/gif-check.py` decodes each file with a decoder of its own and checks that the pictures come
+in that order, 100 ms apart, and fill the run; the two files must also be the same byte for byte.
 
 `tests/uart` checks that input sent to UART0 and UART1 by `tests/uart/uart.pcs` arrives a character
 time apart at 115200 and 9600 baud (`ci/uart-test.sh`). `ci/uart-tcp-test.sh` sends the same input

@@ -28,6 +28,8 @@ bool picocalc_sim_lcd_grab(uint32_t *pixels);
 bool picocalc_sim_screenshot(const char *path, char *why, size_t whylen);
 // A timestamped PNG in the screenshot directory: path gets its full path, written or not.
 bool picocalc_sim_screenshot_auto(char *path, size_t pathlen, char *why, size_t whylen);
+// The full path of a new timestamped file with extension ext in the screenshot directory.
+void picocalc_sim_shot_path(char *path, size_t pathlen, const char *ext);
 
 // A TCP server at [ADDR:]PORT for a terminal program on UART0's or UART1's far end, in place of the
 // one it had, or none for NULL or ""; false, with why, if the spec is wrong or it cannot listen.

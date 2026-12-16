@@ -344,7 +344,9 @@ int picocalc_sim_frontend_sdl_run(void)
             case SDL_EVENT_KEY_DOWN:
                 if (e.key.repeat || ui_took || !picocalc_sim_machine_running())
                     break;
-                if (e.key.key == SDLK_F11 && (e.key.mod & SDL_KMOD_CTRL))
+                if (e.key.key == SDLK_F11 && (e.key.mod & SDL_KMOD_CTRL) && (e.key.mod & SDL_KMOD_SHIFT))
+                    ui_record_gif();
+                else if (e.key.key == SDLK_F11 && (e.key.mod & SDL_KMOD_CTRL))
                     ui_toggle_screen_only();
                 else if (e.key.key == SDLK_F11 && (e.key.mod & SDL_KMOD_SHIFT))
                     ui_copy_screen();

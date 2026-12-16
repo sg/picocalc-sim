@@ -247,6 +247,7 @@ void restart(bool erase)
         // the flash keeps what it holds and a recording is not begun again over the old one.
         picocalc_sim_opts.uf2_path = nullptr;
         picocalc_sim_opts.wav_path = nullptr;
+        picocalc_sim_opts.gif_path = nullptr;
     }
     picocalc_sim_opts.erase_flash = erase;
     remember_start_options(applied, pending);
@@ -385,6 +386,9 @@ struct {
     std::string title, path;
     Uint64 until;
 } shot_note;
+
+// The GIF being recorded, or the last one.
+std::string gif_path;
 
 // The LCD's image on the clipboard, in the formats it is offered in.
 struct clip_image {
@@ -962,6 +966,10 @@ void menus()
             ui_screenshot();
         if (ImGui::MenuItem("Copy screen", "Shift+F11", false, running))
             ui_copy_screen();
+        bool recording = running && picocalc_gif_recording();
+        if (ImGui::MenuItem(recording ? "Stop recording GIF" : "Record GIF", "Ctrl+Shift+F11", false, running || recording))
+            ui_record_gif();
+        tip("Records the LCD into the screenshot folder as an animated GIF, at the PicoCalc's own pace");
         if (ImGui::MenuItem("Screen only", "Ctrl+F11", picocalc_sim_opts.screen_only))
             set_screen_only(!picocalc_sim_opts.screen_only);
         tip("Leaves out the menu bar and the terminal; a right-click on the screen brings the menus back");
@@ -1696,6 +1704,8 @@ void ui_init(SDL_Window *w, SDL_Renderer *r)
     }
     if (picocalc_sim_opts.wav_path)
         store.wav = picocalc_sim_opts.wav_path;
+    if (picocalc_sim_opts.gif_path)
+        gif_path = picocalc_sim_opts.gif_path;
     for (int u = 0; u < 2; u++)
         if (picocalc_sim_opts.uart_tcp[u])
             uart_tcp_edit[u] = picocalc_sim_opts.uart_tcp[u];
@@ -1818,6 +1828,27 @@ void reflash(const char *done)
 void ui_reflash(void)
 {
     reflash("Flashed again");
+}
+
+void ui_record_gif(void)
+{
+    if (picocalc_gif_recording()) {
+        picocalc_gif_close();
+        shot_note.ok = true;
+        shot_note.title = "GIF saved";
+        shot_note.path = gif_path;
+        shot_note.until = SDL_GetTicks() + 4000;
+        return;
+    }
+    char path[1100], why[256] = "";
+    picocalc_sim_shot_path(path, sizeof(path), "gif");
+    shot_note.ok = picocalc_sim_machine_running() && picocalc_gif_record(path, why, sizeof(why));
+    if (!picocalc_sim_machine_running())
+        snprintf(why, sizeof(why), "the machine is stopped");
+    gif_path = path;
+    shot_note.path = shot_note.ok ? "" : path;
+    shot_note.title = shot_note.ok ? "Recording a GIF" : std::string("GIF failed: ") + why;
+    shot_note.until = SDL_GetTicks() + (shot_note.ok ? 2000 : 8000);
 }
 
 void ui_toggle_screen_only(void)

@@ -39,6 +39,15 @@ void southbridge_set_battery(southbridge_t *sb, uint8_t percent, bool charging);
 void southbridge_set_battery_life(southbridge_t *sb, double minutes);
 // The level the controller reports now.
 uint8_t southbridge_battery(southbridge_t *sb);
+
+// Records the LCD to path as an animated GIF in emulated time, a frame whenever it changes, looked
+// at every 20 ms, until picocalc_gif_close or the machine stops; why says what went wrong.
+bool picocalc_gif_record(const char *path, char *why, size_t whylen);
+bool picocalc_gif_recording(void);
+// Finishes the file; it is complete once this returns.
+void picocalc_gif_close(void);
+// From the emulation thread between slices, with the machine locked.
+void picocalc_gif_sample(st7365p_t *lcd, southbridge_t *sb);
 uint32_t southbridge_generation(southbridge_t *sb);
 void southbridge_destroy(southbridge_t *sb);
 
@@ -82,6 +91,8 @@ typedef struct picocalc {
 
 extern picocalc_t picocalc_sim_picocalc;
 bool picocalc_board_init(void);
+// From the emulation thread after each slice, with the machine locked.
+void picocalc_board_slice(void);
 // Frees the devices picocalc_board_init made; the machine drops their pin registrations.
 void picocalc_board_free(void);
 

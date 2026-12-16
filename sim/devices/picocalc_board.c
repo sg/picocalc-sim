@@ -14,12 +14,21 @@ bool picocalc_board_init(void)
     southbridge_set_battery_life(picocalc_sim_picocalc.sb, picocalc_sim_opts.battery_life);
     picocalc_sim_picocalc.audio = picocalc_audio_create(26, 27);
     picocalc_sim_picocalc.psram = esp_psram_create(20, 21, (const unsigned[4]){2, 3, 4, 5});
+    if (picocalc_sim_opts.gif_path && !picocalc_gif_record(picocalc_sim_opts.gif_path, NULL, 0))
+        return false;
     return !picocalc_sim_opts.wav_path || picocalc_audio_record(picocalc_sim_picocalc.audio, picocalc_sim_opts.wav_path);
+}
+
+void picocalc_board_slice(void)
+{
+    if (picocalc_sim_picocalc.lcd)
+        picocalc_gif_sample(picocalc_sim_picocalc.lcd, picocalc_sim_picocalc.sb);
 }
 
 void picocalc_board_free(void)
 {
     picocalc_t *b = &picocalc_sim_picocalc;
+    picocalc_gif_close();
     if (b->lcd)
         st7365p_destroy(b->lcd);
     if (b->sb) {
