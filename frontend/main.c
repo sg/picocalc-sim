@@ -40,6 +40,9 @@ static void usage(const char *argv0)
            "  -s, --script FILE      drive the keyboard from FILE (see frontend/script.c)\n"
            "  -t, --timeout SECONDS  quit after this long\n"
            "      --scale N          window scale factor from 1 to 8, such as 1.5 (default 2)\n"
+           "      --screen-only      a window of the LCD alone, without the menu bar; a right-click\n"
+           "                         on it brings up the menus\n"
+           "      --always-on-top    keep the window above other windows\n"
            "      --fast             run SPI, I2C and UART transfers instantly\n"
            "      --unthrottled      run as fast as the host allows instead of at device speed\n"
            "      --console          print what the firmware sends on UART0\n"
@@ -78,12 +81,12 @@ static void usage(const char *argv0)
            "      --trace            log faults, unknown ROM calls and bus errors\n"
            "\n"
            "In the window, the menus change these settings and restart the machine. F11 saves a\n"
-           "screenshot, Shift+F11 copies the LCD to the clipboard, F12 is the reset button, Shift+F12\n"
-           "resets into BOOTSEL, Ctrl+F12 flashes the UF2 again, and dropping a UF2 file on the window\n"
-           "flashes it (a .img file goes in as the SD card). PgUp, PgDn, Home, End, Insert and Pause are\n"
-           "sent as the Shift chords the PicoCalc keyboard uses. What the window changes is saved in\n"
-           "settings.ini in the data directory for its next launch, where an option given here overrides\n"
-           "it; headless runs ignore that file.\n",
+           "screenshot, Shift+F11 copies the LCD to the clipboard, Ctrl+F11 shows the screen only or\n"
+           "the menus again, F12 is the reset button, Shift+F12 resets into BOOTSEL, Ctrl+F12 flashes\n"
+           "the UF2 again, and dropping a UF2 file on the window flashes it (a .img file goes in as the\n"
+           "SD card). PgUp, PgDn, Home, End, Insert and Pause are sent as the Shift chords the PicoCalc\n"
+           "keyboard uses. What the window changes is saved in settings.ini in the data directory for its\n"
+           "next launch, where an option given here overrides it; headless runs ignore that file.\n",
            argv0);
 }
 
@@ -142,6 +145,8 @@ int main(int argc, char **argv)
         OPT_UART1_TCP,
         OPT_WATCH,
         OPT_BATTERY_LIFE,
+        OPT_SCREEN_ONLY,
+        OPT_ALWAYS_ON_TOP,
         OPT_VOLUME,
         OPT_MUTE,
         OPT_WAV,
@@ -179,6 +184,8 @@ int main(int argc, char **argv)
         {"uart1-tcp", required_argument, NULL, OPT_UART1_TCP},
         {"watch", no_argument, NULL, OPT_WATCH},
         {"battery-life", required_argument, NULL, OPT_BATTERY_LIFE},
+        {"screen-only", no_argument, NULL, OPT_SCREEN_ONLY},
+        {"always-on-top", no_argument, NULL, OPT_ALWAYS_ON_TOP},
         {"volume", required_argument, NULL, OPT_VOLUME},
         {"mute", no_argument, NULL, OPT_MUTE},
         {"wav", required_argument, NULL, OPT_WAV},
@@ -250,6 +257,8 @@ int main(int argc, char **argv)
             picocalc_sim_opts.uart_tcp[opt - OPT_UART0_TCP] = optarg;
             break;
         case OPT_WATCH: picocalc_sim_opts.watch = true; break;
+        case OPT_SCREEN_ONLY: picocalc_sim_opts.screen_only = true; break;
+        case OPT_ALWAYS_ON_TOP: picocalc_sim_opts.always_on_top = true; break;
         case OPT_BATTERY_LIFE: {
             char *end;
             double minutes = strtod(optarg, &end);

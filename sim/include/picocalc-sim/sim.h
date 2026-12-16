@@ -67,6 +67,8 @@ typedef struct picocalc_sim_options {
     const char *uart_tcp[2];
     // In the window, flash the UF2 again whenever its file changes.
     bool watch;
+    // The window shows the LCD alone, and stays above other windows.
+    bool screen_only, always_on_top;
     const char *wifi_aps[16];
     int wifi_ap_count;
     const char *forwards[16];

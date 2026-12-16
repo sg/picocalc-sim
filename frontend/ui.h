@@ -27,6 +27,8 @@ void ui_screenshot(void);
 void ui_copy_screen(void);
 // Flashes the UF2 given on the command line, or the last one flashed, again from its file.
 void ui_reflash(void);
+// Shows the LCD alone, without the menu bar and terminal, or shows them again.
+void ui_toggle_screen_only(void);
 // Must come before every restart, so that a failed one can show what went wrong.
 void ui_restarting(void);
 // True once after Restart + F1 is chosen, for the restart it asked for to hold the key.

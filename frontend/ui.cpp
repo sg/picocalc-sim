@@ -27,7 +27,8 @@ namespace {
 SDL_Window *window;
 SDL_Renderer *renderer;
 float content_scale = 1.0f;
-float menu_height;
+// Where the LCD starts below the top of the window, and the menu bar's height when it is shown.
+float menu_height, bar_height;
 Uint32 dialog_event;
 
 bool show_settings, show_log, show_keys, show_about, show_terminal;
@@ -523,7 +524,7 @@ const char *machine_status()
 // The terminal sits beside the LCD, the window widening to make room, rather than over it.
 float terminal_width()
 {
-    if (!show_terminal)
+    if (!show_terminal || picocalc_sim_opts.screen_only)
         return 0;
     const ImGuiStyle &st = ImGui::GetStyle();
     return term_char_w * TERM_COLS + st.ScrollbarSize + 2 * (st.WindowPadding.x + st.ChildBorderSize) + 2;
@@ -858,11 +859,16 @@ void terminal_panel()
     }
 }
 
-void menu_bar()
+void set_screen_only(bool on)
 {
-    if (!ImGui::BeginMainMenuBar())
-        return;
-    menu_height = ImGui::GetWindowSize().y;
+    picocalc_sim_opts.screen_only = on;
+    remember_on("screen-only", on);
+    ui_fit_window(picocalc_sim_opts.scale);
+}
+
+// The menus, in the menu bar or, with the window showing the screen only, in a right-click popup.
+void menus()
+{
     bool running = picocalc_sim_machine_running();
     if (ImGui::BeginMenu("Machine")) {
         if (ImGui::MenuItem("Restart (power cycle)"))
@@ -956,6 +962,14 @@ void menu_bar()
             ui_screenshot();
         if (ImGui::MenuItem("Copy screen", "Shift+F11", false, running))
             ui_copy_screen();
+        if (ImGui::MenuItem("Screen only", "Ctrl+F11", picocalc_sim_opts.screen_only))
+            set_screen_only(!picocalc_sim_opts.screen_only);
+        tip("Leaves out the menu bar and the terminal; a right-click on the screen brings the menus back");
+        if (ImGui::MenuItem("Always on top", nullptr, &picocalc_sim_opts.always_on_top)) {
+            SDL_SetWindowAlwaysOnTop(window, picocalc_sim_opts.always_on_top);
+            remember_on("always-on-top", picocalc_sim_opts.always_on_top);
+        }
+        ImGui::Separator();
         ImGui::MenuItem("Log", nullptr, &show_log);
         if (ImGui::BeginMenu("Terminal")) {
             static const char *const items[PICOCALC_SIM_PORTS] = {"USB serial port", "UART0 (USB-C port)", "UART1"};
@@ -973,6 +987,25 @@ void menu_bar()
         ImGui::MenuItem("About picocalc-sim", nullptr, &show_about);
         ImGui::EndMenu();
     }
+}
+
+void menu_bar()
+{
+    if (picocalc_sim_opts.screen_only) {
+        menu_height = 0;
+        // ImGui sees the mouse over the whole window, the LCD included, though it draws nothing there.
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !ImGui::GetIO().WantCaptureMouse)
+            ImGui::OpenPopup("##menus");
+        if (ImGui::BeginPopup("##menus")) {
+            menus();
+            ImGui::EndPopup();
+        }
+        return;
+    }
+    if (!ImGui::BeginMainMenuBar())
+        return;
+    menu_height = bar_height = ImGui::GetWindowSize().y;
+    menus();
     const char *status = machine_status();
     float w = ImGui::CalcTextSize(status).x + ImGui::GetStyle().ItemSpacing.x;
     if (*status && ImGui::GetContentRegionAvail().x > w) {
@@ -1673,7 +1706,11 @@ void ui_init(SDL_Window *w, SDL_Renderer *r)
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    menu_height = ImGui::GetFrameHeight();
+    menu_height = bar_height = ImGui::GetFrameHeight();
+    if (picocalc_sim_opts.screen_only)
+        menu_height = 0;
+    if (picocalc_sim_opts.always_on_top)
+        SDL_SetWindowAlwaysOnTop(window, true);
     term_char_w = ImGui::CalcTextSize("M").x;
     term_line_h = ImGui::GetTextLineHeight();
     ImGui::EndFrame();
@@ -1700,7 +1737,8 @@ void ui_shutdown(void)
 void ui_fit_window(float scale)
 {
     float side = PICOCALC_SIM_LCD_WIDTH * scale * content_scale;
-    SDL_SetWindowSize(window, (int)std::lround(side + terminal_width()), (int)std::lround(side + menu_height));
+    float top = picocalc_sim_opts.screen_only ? 0 : bar_height;
+    SDL_SetWindowSize(window, (int)std::lround(side + terminal_width()), (int)std::lround(side + top));
 }
 
 float ui_side_width(void)
@@ -1780,6 +1818,11 @@ void reflash(const char *done)
 void ui_reflash(void)
 {
     reflash("Flashed again");
+}
+
+void ui_toggle_screen_only(void)
+{
+    set_screen_only(!picocalc_sim_opts.screen_only);
 }
 
 // Twice a second, while watching is on; a file being rewritten is left until a check finds its size
@@ -1872,7 +1915,7 @@ float ui_frame(void)
     }
     watch_uf2();
     menu_bar();
-    if (show_terminal)
+    if (show_terminal && !picocalc_sim_opts.screen_only)
         terminal_panel();
     if (!picocalc_sim_machine_running())
         stopped_panel();

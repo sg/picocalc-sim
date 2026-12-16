@@ -316,7 +316,7 @@ chords its keyboard controller uses for them:
 | Insert | Shift+Enter |
 | Pause | Shift+Esc (Brk) |
 | F6-F10 | Shift+F1-F5 |
-| **F11** | screenshot of the LCD, into the screenshot folder; **Shift+F11** copies the LCD to the clipboard (emulator only) |
+| **F11** | screenshot of the LCD, into the screenshot folder; **Shift+F11** copies the LCD to the clipboard, **Ctrl+F11** shows the LCD alone or the menus again (emulator only) |
 | **F12** | the Pico's reset; **Shift+F12** resets into BOOTSEL; **Ctrl+F12** flashes the UF2 again from its file |
 
 Drop a UF2 file on the window to flash it, or a `.img` file to insert it as the SD card. Holding a
@@ -343,16 +343,18 @@ without quitting:
 - **SD card**: insert an image, or eject the one in the slot. A card has to be ejected before
   another goes in, as the firmware may still hold the old card's tables.
 - **Sound**: mute, volume, and recording to a WAV file from now on.
-- **View**: window scale from 1x to 4x in half steps, screenshot (F11), copy screen (Shift+F11), a
-  log of picocalc-sim's messages, and the terminal on the USB serial port, UART0 or UART1 (see
-  [USB](#usb) and [UART](#uart)). The LCD fills the window as it is resized: at a whole multiple of
-  its 320 pixels each LCD pixel is a square of screen pixels, and at any other size SDL's pixel-art
-  scaling keeps every LCD pixel the same size, blending only the screen pixel where two meet (SDL's
-  software renderer, used where there is no GPU, has no such scaling and draws some LCD pixels a
-  screen pixel wider than others). A screenshot is saved as `picocalc-DATE-TIME-N.png`, and a notice
-  over the LCD gives its file name and full path for a few seconds, or why it could not be saved.
-  Copy screen puts the same 320x320 image on the clipboard as PNG and BMP, for pasting into a
-  document or image editor; on Windows programs get the BMP.
+- **View**: window scale from 1x to 4x in half steps, screenshot (F11), copy screen (Shift+F11),
+  screen only (Ctrl+F11), which leaves out the menu bar and terminal so the window is the LCD alone
+  and a right-click on it brings up the menus, always on top, a log of picocalc-sim's messages, and
+  the terminal on the USB serial port, UART0 or UART1 (see [USB](#usb) and [UART](#uart)). The LCD
+  fills the window as it is resized: at a whole multiple of its 320 pixels each LCD pixel is a
+  square of screen pixels, and at any other size SDL's pixel-art scaling keeps every LCD pixel the
+  same size, blending only the screen pixel where two meet (SDL's software renderer, used where
+  there is no GPU, has no such scaling and draws some LCD pixels a screen pixel wider than others).
+  A screenshot is saved as `picocalc-DATE-TIME-N.png`, and a notice over the LCD gives its file name
+  and full path for a few seconds, or why it could not be saved. Copy screen puts the same 320x320
+  image on the clipboard as PNG and BMP, for pasting into a document or image editor; on Windows
+  programs get the BMP.
 
 Settings, the Log, Keyboard and About open in windows of their own that stay above the PicoCalc's,
 beside it where the screen has room, so they are as big as they need to be at any scale. Settings
@@ -386,11 +388,11 @@ The keys are `board`, `rom`, `rp2350-rom` (`A4`, `A2`, `stand-in` or a file), `f
 `none` or `default`), `card` (an image or `none`), `fast`, `unthrottled`, `trace`, `console`,
 `no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `terminal` (`usb`, `uart0`, `uart1`
 or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `watch`, `battery`, `charging`, `battery-life`,
-`volume`, `mute`, `scale` and `screenshot-dir`; switches take `on` or `off`. An option given on the
-command line wins for that run and is not written to the file unless it is then changed in the
-window; the board is the exception, as the one last run is always kept. picocalc-sim rewrites the
-file as settings change, keeping keys it does not know but not comments. Headless runs ignore it, so
-scripts and CI see only their own options.
+`volume`, `mute`, `scale`, `screen-only`, `always-on-top` and `screenshot-dir`; switches take `on`
+or `off`. An option given on the command line wins for that run and is not written to the file
+unless it is then changed in the window; the board is the exception, as the one last run is always
+kept. picocalc-sim rewrites the file as settings change, keeping keys it does not know but not
+comments. Headless runs ignore it, so scripts and CI see only their own options.
 
 ### Options
 
@@ -408,6 +410,8 @@ scripts and CI see only their own options.
 | `--battery PCT`, `--charging` | what the keyboard controller reports |
 | `--battery-life MINUTES` | emulated minutes a full battery lasts, and an empty one takes to charge; 0, the default, keeps the level where it is set |
 | `--scale N` | window scale, 1 to 8 in any step such as 1.5 (default 2) |
+| `--screen-only` | a window of the LCD alone, without the menu bar or terminal; a right-click on it brings up the menus |
+| `--always-on-top` | keep the window above other windows |
 | `--volume PCT` / `--mute` | loudness of the window's sound (default 50), or none |
 | `--wav FILE` | record the sound as a 48 kHz stereo WAV, in emulated time |
 | `--wifi-ap SSID[:PASSWORD]` | a virtual access point (repeatable); without one, any network joins |

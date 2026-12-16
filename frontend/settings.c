@@ -27,7 +27,7 @@ static const char *const known[] = {
     "board",   "rom",     "rp2350-rom", "flash", "card",         "fast",  "unthrottled", "trace",
     "console", "no-wifi", "wifi-ap",    "usb",   "terminal",     "usbip", "forward",     "battery",
     "charging", "volume", "mute",       "scale", "screenshot-dir", "uart0-tcp", "uart1-tcp", "watch",
-    "battery-life",
+    "battery-life", "screen-only", "always-on-top",
 };
 
 static bool is_known(const char *key)
@@ -187,6 +187,10 @@ static void apply(const char *key, const char *v)
         o->screenshot_dir = copy(v);
     else if (!strcmp(key, "watch"))
         parse_bool(key, v, &o->watch);
+    else if (!strcmp(key, "screen-only"))
+        parse_bool(key, v, &o->screen_only);
+    else if (!strcmp(key, "always-on-top"))
+        parse_bool(key, v, &o->always_on_top);
     else if ((!strcmp(key, "uart0-tcp") || !strcmp(key, "uart1-tcp")) && *v) {
         if (picocalc_sim_uart_tcp_parse(v, NULL, NULL))
             o->uart_tcp[key[4] - '0'] = copy(v);
