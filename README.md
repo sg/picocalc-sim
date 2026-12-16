@@ -576,6 +576,11 @@ the ROM must survive that: the `--trace` report counts the blocks of code decode
 fails if writing flash made the emulator decode the ROM's routines again, which once slowed loading
 a UF2 to a quarter of the device's speed.
 
+`tests/resets` resets a UART and an SPI block while each has an event queued, with a character or
+frames still going out, and checks that a timer alarm queued after it still fires
+(`ci/reset-test.sh`). Resetting a UART, SPI, I2C, DMA or PIO block that way once cut the chip's list
+of events short, and the emulator crashed.
+
 ### Measuring the hardware
 
 `tools/psramprobe` is firmware for a real PicoCalc, built on its own with the Pico SDK (the first

@@ -146,12 +146,17 @@ void chip_core1_power(chip_t *m, bool off)
 
 static void reset_peripherals(chip_t *m, uint32_t newly)
 {
-    if (newly & (1u << 2))
+    // The blocks clear their state wholesale, so an event of theirs still queued must leave the
+    // chip's list first or the events after it are lost.
+    if (newly & (1u << 2)) {
+        ev_cancel(m, &m->dma.ev);
         dma_reset(&m->dma);
-    if (newly & (1u << 4))
-        dw_i2c_reset(&m->i2c[0], 0);
-    if (newly & (1u << 5))
-        dw_i2c_reset(&m->i2c[1], 1);
+    }
+    for (int i = 0; i < 2; i++)
+        if (newly & (1u << (4 + i))) {
+            ev_cancel(m, &m->i2c[i].ev);
+            dw_i2c_reset(&m->i2c[i], i);
+        }
     if (newly & (1u << 6)) {
         for (int i = 0; i < NUM_GPIO_MAX; i++)
             m->gpio[i].ctrl = FUNC_NULL;
@@ -165,8 +170,10 @@ static void reset_peripherals(chip_t *m, uint32_t newly)
         gpio_refresh(m);
     }
     for (int i = 0; i < 3; i++)
-        if (newly & (1u << (11 + i)))
+        if (newly & (1u << (11 + i))) {
+            ev_cancel(m, &m->pio[i].ev);
             pio_reset(&m->pio[i], i);
+        }
     if (newly & (1u << 14))
         m->pll_sys = (pll_t){.cs = 1, .pwr = 0x2d, .fbdiv = 0, .prim = 0x77000};
     if (newly & (1u << 15))
@@ -175,18 +182,20 @@ static void reset_peripherals(chip_t *m, uint32_t newly)
         pwm_reset(&m->pwm);
     if ((newly & (1u << 17)) && !m->rp2040)
         sha256_reset(m);
-    if (newly & (1u << 18))
-        pl022_reset(&m->spi[0], 0);
-    if (newly & (1u << 19))
-        pl022_reset(&m->spi[1], 1);
+    for (int i = 0; i < 2; i++)
+        if (newly & (1u << (18 + i))) {
+            ev_cancel(m, &m->spi[i].ev);
+            pl022_reset(&m->spi[i], i);
+        }
     if (newly & (1u << 23))
         timer_reset(m, &m->timer[0], 0);
     if (newly & (1u << 24))
         timer_reset(m, &m->timer[1], 1);
-    if (newly & (1u << 26))
-        pl011_reset(&m->uart[0], 0);
-    if (newly & (1u << 27))
-        pl011_reset(&m->uart[1], 1);
+    for (int i = 0; i < 2; i++)
+        if (newly & (1u << (26 + i))) {
+            ev_cancel(m, &m->uart[i].ev);
+            pl011_reset(&m->uart[i], i);
+        }
     if (newly & (1u << 28))
         usb_reset(m);
     if (newly & (3u << 14))
