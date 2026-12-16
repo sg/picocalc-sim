@@ -766,15 +766,9 @@ void term_keys()
         term_paste(ImGui::GetClipboardText());
         return;
     }
+    // Ctrl+C itself always reaches the firmware, which may use it to stop a running program.
     if (ctrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_C)) {
         term_copy(false);
-        return;
-    }
-    // Ctrl+C copies while text is selected, as in Windows Terminal; with nothing selected it
-    // reaches the firmware.
-    if (ctrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_C) && term_has_selection(term_sel[term_shown])) {
-        term_copy(false);
-        term_sel[term_shown] = term_sel_t{};
         return;
     }
     static const struct {

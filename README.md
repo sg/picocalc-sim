@@ -208,10 +208,9 @@ Clicking it gives it the keyboard, so keys go to the firmware's serial port rath
 keyboard, until the LCD is clicked. Dragging the mouse over the text selects it; a double click
 selects a word, a triple click a line, and Shift+click extends the selection. Ctrl+Shift+C, or Copy
 in the right-click menu, copies the selection, joining lines the terminal wrapped at 80 columns.
-Ctrl+C copies it too while text is selected, and reaches the firmware otherwise. A middle click
-types the last text selected, as on X11. Paste (Ctrl+Shift+V) types the clipboard, each line ended
-with Enter, and the Copy button takes everything the terminal holds. Typing clears the selection
-and scrolls to the end.
+Ctrl+C always goes to the firmware. A middle click types the last text selected, as on X11. Paste
+(Ctrl+Shift+V) types the clipboard, each line ended with Enter, and the Copy button takes everything
+the terminal holds. Typing clears the selection and scrolls to the end.
 It says when the cable is unplugged, with a button to plug it in, or when the firmware has no
 serial port. Closing it drops DTR, as closing a terminal program does.
 
