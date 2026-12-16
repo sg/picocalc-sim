@@ -2,8 +2,11 @@
 
 #include "chip.h"
 
-// ARM PrimeCell PL011 UART. Transmitted bytes go to the host at once, but the FIFO and BUSY flags
-// follow the configured baud rate so firmware waiting on them waits as long as on the chip.
+// ARM PrimeCell PL011 UART. The FIFO and BUSY flags follow the configured baud rate so firmware
+// waiting on them waits as long as on the chip, and each transmitted byte reaches the host only once
+// its stop bit has ended, so a far end that answers at once answers no sooner than it could on the
+// chip. The bytes are handed over between slices rather than by an event of their own, which would
+// change where the cores' time is split and so what dual-core firmware does.
 
 extern bool g_fast_bus;
 
@@ -67,6 +70,32 @@ static void update_irq(chip_t *m, pl011_t *s)
 static void uart_event(chip_t *m, emu_event_t *ev)
 {
     update_irq(m, ev->ctx);
+}
+
+static void tx_release_one(chip_t *m, pl011_t *s)
+{
+    devices_uart_tx(m, s->idx, s->txq[s->txq_head]);
+    s->txq_head = (s->txq_head + 1) % 64;
+    s->txq_n--;
+}
+
+void pl011_tx_release(chip_t *m, bool all)
+{
+    for (int i = 0; i < 2; i++) {
+        pl011_t *s = &m->uart[i];
+        while (s->txq_n && (all || s->txq_when[s->txq_head] <= m->now))
+            tx_release_one(m, s);
+    }
+}
+
+static void tx_queue(chip_t *m, pl011_t *s, uint8_t byte)
+{
+    // Only a baud rate lowered while bytes were in flight can fill the queue; the oldest then goes.
+    if (s->txq_n == 64)
+        tx_release_one(m, s);
+    unsigned i = (s->txq_head + s->txq_n++) % 64;
+    s->txq[i] = byte;
+    s->txq_when[i] = s->tx_done;
 }
 
 void pl011_rx(chip_t *m, int idx, uint8_t byte)
@@ -170,7 +199,10 @@ void pl011_write(chip_t *m, pl011_t *s, uint32_t off, uint32_t v)
         if ((s->cr & 1) && (s->cr & 0x100) && tx_level(m, s) < fifo_depth(s)) {
             uint64_t start = s->tx_done > m->now ? s->tx_done : m->now;
             s->tx_done = start + char_ps(m, s);
-            devices_uart_tx(m, s->idx, (uint8_t)v);
+            if (s->tx_done > m->now)
+                tx_queue(m, s, (uint8_t)v);
+            else
+                devices_uart_tx(m, s->idx, (uint8_t)v);
             if (s->imsc & 0x20) {
                 s->ev.fn = uart_event;
                 s->ev.ctx = s;

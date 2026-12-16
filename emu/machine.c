@@ -516,6 +516,9 @@ static void *machine_main(void *arg)
         handle_requests();
         picocalc_sim_state_t s = atomic_load(&state);
         if (s != PICOCALC_SIM_RUNNING) {
+            // Time stands still here, but the UARTs would still have sent what was in their FIFOs.
+            if (chip_ready)
+                pl011_tx_release(&chip, true);
             pthread_mutex_unlock(&lock);
             picocalc_sim_sleep_ns(10 * 1000000ull);
             pthread_mutex_lock(&lock);
@@ -526,6 +529,7 @@ static void *machine_main(void *arg)
         run_slice();
         atomic_store(&usb_boot, chip.real_rom && chip.core[0].ns && chip.core[0].r[15] < 0x8000u);
         pinwave_advance(&chip);
+        pl011_tx_release(&chip, false);
         if (restart_at_ps && chip.now >= restart_at_ps) {
             restart_at_ps = 0;
             picocalc_sim_request_restart();
@@ -560,6 +564,7 @@ static void *machine_main(void *arg)
             last_save = host;
         }
     }
+    pl011_tx_release(&chip, true);
     flash_save();
     pthread_mutex_unlock(&lock);
     return NULL;

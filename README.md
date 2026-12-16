@@ -259,7 +259,8 @@ such as `UART0 at 115200 baud, 8N1`.
 What is typed goes to the firmware one character time apart at that rate, as from a USB-serial
 adapter set to match it, so firmware that does not read its UART in time loses characters to
 overrun as it would on the board. Everything the firmware sends on a UART reaches its terminal,
-including what it printed before the terminal was shown. `--console` prints UART0 to the terminal
+including what it printed before the terminal was shown, each byte once its stop bit has left the
+pin rather than when the firmware puts it in the FIFO. `--console` prints UART0 to the terminal
 picocalc-sim runs in, and a script's `uart0 send TEXT` and `uart1 send TEXT` send text to a UART,
 with the C escapes `usb send` takes.
 

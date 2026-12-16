@@ -168,6 +168,10 @@ typedef struct {
     uint64_t tx_done;
     emu_event_t ev;
     int idx;
+    // Bytes written but not yet out of the pin, and when each one's stop bit ends.
+    uint8_t txq[64];
+    uint64_t txq_when[64];
+    unsigned txq_head, txq_n;
     // What the far end of the line has yet to send, a byte per character time.
     uint8_t line[4096];
     unsigned line_head, line_n;
@@ -675,6 +679,8 @@ void pl011_write(chip_t *m, pl011_t *s, uint32_t off, uint32_t v);
 void pl011_rx(chip_t *m, int idx, uint8_t byte);
 // Queues bytes for the far end of the line to send; returns how many there was room for.
 size_t pl011_line_send(chip_t *m, int idx, const uint8_t *data, size_t len);
+// Hands the host the bytes whose stop bit has ended, or all of them.
+void pl011_tx_release(chip_t *m, bool all);
 
 void pio_reset(pio_t *p, int idx);
 uint32_t pio_read(chip_t *m, pio_t *p, uint32_t off, bool peek);
