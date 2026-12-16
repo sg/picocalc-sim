@@ -15,16 +15,19 @@ void pl011_reset(pl011_t *s, int idx)
     s->ifls = 0x12;
 }
 
-static uint64_t char_ps(chip_t *m, pl011_t *s)
+static uint64_t baud_char_ps(chip_t *m, pl011_t *s)
 {
-    if (g_fast_bus)
-        return 0;
     uint64_t div64 = (uint64_t)s->ibrd * 64 + s->fbrd;
     if (!div64 || !m->peri_hz)
         return 0;
     unsigned bits = 1 + 5 + ((s->lcr_h >> 5) & 3) + ((s->lcr_h & 8) ? 2 : 1) + ((s->lcr_h & 2) ? 1 : 0);
     // baud = clk / (16 * div), and div64 = 64 * div.
     return (uint64_t)bits * 16 * div64 * PS_PER_S / (64 * m->peri_hz);
+}
+
+static uint64_t char_ps(chip_t *m, pl011_t *s)
+{
+    return g_fast_bus ? 0 : baud_char_ps(m, s);
 }
 
 static int tx_level(chip_t *m, pl011_t *s)
@@ -78,6 +81,42 @@ void pl011_rx(chip_t *m, int idx, uint8_t byte)
         s->ris |= 1u << 10;
     }
     update_irq(m, s);
+}
+
+// The far end keeps to the UART's own rate even with --fast, and to 115200 baud until one is set.
+static uint64_t line_char_ps(chip_t *m, pl011_t *s)
+{
+    uint64_t cp = baud_char_ps(m, s);
+    return cp ? cp : 10 * PS_PER_S / 115200;
+}
+
+static void line_event(chip_t *m, emu_event_t *ev)
+{
+    pl011_t *s = ev->ctx;
+    if (!s->line_n)
+        return;
+    uint8_t byte = s->line[s->line_head];
+    s->line_head = (s->line_head + 1) % sizeof(s->line);
+    s->line_n--;
+    pl011_rx(m, s->idx, byte);
+    if (!s->line_n)
+        return;
+    ev_schedule(m, &s->line_ev, m->now + line_char_ps(m, s));
+}
+
+size_t pl011_line_send(chip_t *m, int idx, const uint8_t *data, size_t len)
+{
+    pl011_t *s = &m->uart[idx];
+    size_t room = sizeof(s->line) - s->line_n, n = len < room ? len : room;
+    for (size_t i = 0; i < n; i++)
+        s->line[(s->line_head + s->line_n + i) % sizeof(s->line)] = data[i];
+    s->line_n += (unsigned)n;
+    if (s->line_n && !s->line_ev.queued) {
+        s->line_ev.fn = line_event;
+        s->line_ev.ctx = s;
+        ev_schedule(m, &s->line_ev, m->now + line_char_ps(m, s));
+    }
+    return n;
 }
 
 uint32_t pl011_read(chip_t *m, pl011_t *s, uint32_t off, bool peek)

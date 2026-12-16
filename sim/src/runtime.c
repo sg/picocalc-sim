@@ -22,7 +22,23 @@ picocalc_sim_options_t picocalc_sim_opts = {
     .scale = 2,
     .battery = 85,
     .volume = 50,
+    .terminal = PICOCALC_SIM_PORT_NONE,
 };
+
+static const char *const port_names[PICOCALC_SIM_PORTS] = {"usb", "uart0", "uart1"};
+
+const char *picocalc_sim_port_name(int port)
+{
+    return port >= 0 && port < PICOCALC_SIM_PORTS ? port_names[port] : "off";
+}
+
+int picocalc_sim_port_parse(const char *name)
+{
+    for (int i = 0; i < PICOCALC_SIM_PORTS; i++)
+        if (!strcmp(name, port_names[i]))
+            return i;
+    return !strcmp(name, "off") || !strcmp(name, "none") ? PICOCALC_SIM_PORT_NONE : -2;
+}
 
 static atomic_bool quit_flag;
 static atomic_int quit_code;
@@ -190,6 +206,7 @@ bool picocalc_sim_quit_requested(int *code)
 // UART output is what a USB-serial adapter on the PicoCalc's UART header would show.
 void picocalc_sim_console_out(int uart, uint8_t byte)
 {
+    picocalc_sim_uart_out(uart, &byte, 1);
     if (!picocalc_sim_opts.console || uart != 0)
         return;
     if (byte == '\r')

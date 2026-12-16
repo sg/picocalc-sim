@@ -187,9 +187,9 @@ waits for the port to open, and output to a file or pipe loses its carriage retu
 42
 ```
 
-In the picocalc-sim appliction, View › USB serial terminal (or `--usb-terminal`) opens the same terminal beside the
-LCD, the window widening to make room for it, and works on Windows too, where `picocalc-sim.exe`
-has no console. It is an 80 by 24 VT100 screen with 2000 lines of history, colours, and the cursor
+In the picocalc-sim application, View › Terminal › USB serial port (or `--terminal usb`) opens the
+same terminal beside the LCD, the window widening to make room for it, and works on Windows too,
+where `picocalc-sim.exe` has no console. It is an 80 by 24 VT100 screen with 2000 lines of history, colours, and the cursor
 keys, editing keys and cursor position reports that line editors and full-screen programs use.
 Clicking it gives it the keyboard, so keys go to the firmware's serial port rather than the PicoCalc
 keyboard, until the LCD is clicked. Ctrl+C reaches the firmware; Paste (Ctrl+Shift+V) types the
@@ -200,7 +200,7 @@ serial port. Closing it drops DTR, as closing a terminal program does.
 A script's `usb send TEXT` sends text to the port, with C escapes (`\r` for Enter). With no terminal
 on it the port stays closed, as on a computer with no terminal program open. Firmware that puts its
 console on UART0 instead, as the PicoCalc's PicoMite build does for the PicoCalc's own USB-C serial
-port, prints nothing here; `--console` shows UART0.
+port, prints nothing here; see [UART](#uart).
 
 A drive on the device, a mass storage interface such as the BOOTSEL drive of Raspberry Pi's boot
 ROMs, is mounted as an OS would mount it: the host asks what it is, waits for it to be ready, reads
@@ -245,6 +245,27 @@ carried, and `PICOCALC_SIM_USB_DEBUG=1` logs each URB.
 Attached to Linux 6.8 this way, the Pico 2's and Pico's boot ROMs mount as drives that a UF2 can be
 copied onto, picotool reads and loads them over PICOBOOT and sends running firmware back to
 BOOTSEL, and `tests/usbserial` appears as `/dev/ttyACM0`.
+
+### UART
+
+UART0 is the PicoCalc's USB-C serial port, where ClockworkPi's PicoMite build puts its console.
+View › Terminal › UART0 (USB-C port) or UART1 (or `--terminal uart0`, `--terminal uart1`) shows a
+terminal on that UART beside the LCD, as a terminal program on a computer connected to the port
+would. The tabs at the top of the terminal switch between the USB serial port and the two UARTs.
+Each keeps its own history, and the USB serial port stays open while the terminal is shown,
+whichever tab is selected. The line above the screen gives the baud rate and format the firmware set,
+such as `UART0 at 115200 baud, 8N1`.
+
+What is typed goes to the firmware one character time apart at that rate, as from a USB-serial
+adapter set to match it, so firmware that does not read its UART in time loses characters to
+overrun as it would on the board. Everything the firmware sends on a UART reaches its terminal,
+including what it printed before the terminal was shown. `--console` prints UART0 to the terminal
+picocalc-sim runs in, and a script's `uart0 send TEXT` and `uart1 send TEXT` send text to a UART,
+with the C escapes `usb send` takes.
+
+```sh
+./picocalc-sim --terminal uart0 PicoMite_PICORP2350_V6.00.02RC23.uf2
+```
 
 ### Sound
 
@@ -299,7 +320,8 @@ without quitting:
   another goes in, as the firmware may still hold the old card's tables.
 - **Sound**: mute, volume, and recording to a WAV file from now on.
 - **View**: window scale from 1x to 4x in half steps, screenshot (F11), a log of picocalc-sim's
-  messages, and the USB serial terminal (see [USB](#usb)). The LCD fills the window as it is
+  messages, and the terminal on the USB serial port, UART0 or UART1 (see [USB](#usb) and
+  [UART](#uart)). The LCD fills the window as it is
   resized: at a whole multiple of its 320 pixels each LCD pixel is a square of screen pixels, and at
   any other size SDL's pixel-art scaling keeps every LCD pixel the same size, blending only the
   screen pixel where two meet (SDL's software renderer, used where there is no GPU, has no such
@@ -337,7 +359,8 @@ scale = 3
 
 The keys are `board`, `rom`, `rp2350-rom` (`A4`, `A2`, `stand-in` or a file), `flash` (a file,
 `none` or `default`), `card` (an image or `none`), `fast`, `unthrottled`, `trace`, `console`,
-`no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `usb-terminal`, `usbip`, `battery`,
+`no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `terminal` (`usb`, `uart0`, `uart1`
+or `off`), `usbip`, `battery`,
 `charging`, `volume`, `mute`, `scale` and `screenshot-dir`; switches take `on` or `off`. An option
 given on the command line wins for that run and is not written to the file unless it is then changed
 in the window; the board is the exception, as the one last run is always kept. picocalc-sim rewrites
@@ -365,7 +388,8 @@ it, so scripts and CI see only their own options.
 | `--no-wifi` | leave the W boards' radio out |
 | `--usb` | plug the board's USB port into a host that enumerates the firmware's device (see [USB](#usb)) |
 | `--usb-console` | `--usb`, with the terminal on the firmware's USB serial port; Ctrl+] quits |
-| `--usb-terminal` | in the window, the terminal on that port beside the LCD |
+| `--terminal PORT` | in the window, a terminal beside the LCD on `usb`, `uart0` or `uart1` (see [UART](#uart)) |
+| `--usb-terminal` | `--terminal usb` |
 | `--usbip [ADDR:]PORT` | `--usb`, with the device exported over USB/IP for `usbip attach -r HOST -b 1-1` |
 | `--trace` | log faults, unknown ROM calls and bus errors, and dump the cores on exit |
 
@@ -390,7 +414,8 @@ machine and starts it again as a fresh launch with the same options would, so th
 the command line is written again and the card stays in the slot (unlike the menu's Restart).
 `usb on` and `usb off` plug the USB cable in and pull it out, `usb send TEXT` sends text (with
 `type`'s escapes, plus `\r`) to the firmware's USB serial port, which `--usb-console` opens, and
-`usb copy FILE` copies a UF2 onto a boot ROM's drive once it is mounted. `quit N` sets the exit code.
+`usb copy FILE` copies a UF2 onto a boot ROM's drive once it is mounted. `uart0 send TEXT` and
+`uart1 send TEXT` send text to a UART at its baud rate. `quit N` sets the exit code.
 
 ## How it works
 
@@ -580,6 +605,9 @@ a UF2 to a quarter of the device's speed.
 frames still going out, and checks that a timer alarm queued after it still fires
 (`ci/reset-test.sh`). Resetting a UART, SPI, I2C, DMA or PIO block that way once cut the chip's list
 of events short, and the emulator crashed.
+
+`tests/uart` checks that input sent to UART0 and UART1 by `tests/uart/uart.pcs` arrives a character
+time apart at 115200 and 9600 baud (`ci/uart-test.sh`).
 
 ### Measuring the hardware
 

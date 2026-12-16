@@ -163,6 +163,36 @@ size_t picocalc_sim_usb_serial_send(const uint8_t *data, size_t len)
     return n;
 }
 
+size_t picocalc_sim_uart_send(int uart, const uint8_t *data, size_t len)
+{
+    if (uart < 0 || uart > 1)
+        return 0;
+    picocalc_sim_machine_lock();
+    size_t n = chip_ready ? pl011_line_send(&chip, uart, data, len) : 0;
+    picocalc_sim_machine_unlock();
+    return n;
+}
+
+bool picocalc_sim_uart_config(int uart, unsigned *baud, char format[4])
+{
+    if (uart < 0 || uart > 1)
+        return false;
+    picocalc_sim_machine_lock();
+    const pl011_t *s = &chip.uart[uart];
+    uint64_t div64 = (uint64_t)s->ibrd * 64 + s->fbrd;
+    bool on = chip_ready && (s->cr & 1) && div64 && chip.peri_hz;
+    if (on) {
+        // baud = clk / (16 * div), and div64 = 64 * div.
+        *baud = (unsigned)((uint64_t)chip.peri_hz * 4 / div64);
+        format[0] = (char)('5' + ((s->lcr_h >> 5) & 3));
+        format[1] = !(s->lcr_h & 2) ? 'N' : (s->lcr_h & 4) ? 'E' : 'O';
+        format[2] = (s->lcr_h & 8) ? '2' : '1';
+        format[3] = 0;
+    }
+    picocalc_sim_machine_unlock();
+    return on;
+}
+
 static atomic_uint serial_terminals;
 
 static const char *base_name(const char *path)

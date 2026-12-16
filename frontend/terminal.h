@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-// A VT100-style terminal for the window: an 80 by 24 screen at the foot of the lines scrolled off
+// VT100-style terminals for the window: an 80 by 24 screen at the foot of the lines scrolled off
 // it. Fed from the emulation thread, read from the UI's.
 
 #define TERM_COLS 80
@@ -24,18 +24,24 @@ typedef struct {
     uint8_t fg, bg, attr;
 } term_cell_t;
 
-void term_feed(const uint8_t *data, size_t len);
-void term_clear(void);
+// A terminal for each PICOCALC_SIM_PORT_*.
+typedef struct term term_t;
+term_t *term_port(int port);
+// Sends to the firmware on a port; returns how many bytes it took.
+size_t term_port_send(int port, const uint8_t *data, size_t len);
+
+void term_feed(term_t *t, const uint8_t *data, size_t len);
+void term_clear(term_t *t);
 
 // Between these, term_line gives line i counting from the oldest kept, of term_count.
-void term_lock(void);
-void term_unlock(void);
-unsigned term_count(void);
-const term_cell_t *term_line(unsigned i);
+void term_lock(term_t *t);
+void term_unlock(term_t *t);
+unsigned term_count(term_t *t);
+const term_cell_t *term_line(term_t *t, unsigned i);
 // The cursor's line, in the same numbering, and column.
-void term_cursor(unsigned *line, unsigned *col, bool *visible);
+void term_cursor(term_t *t, unsigned *line, unsigned *col, bool *visible);
 // Changes whenever anything shown does.
-unsigned term_generation(void);
+unsigned term_generation(term_t *t);
 
 // What a key sends, as a terminal with VT100 cursor keys would: Enter is CR, Backspace is DEL.
 size_t term_key_bytes(int key, bool ctrl, uint8_t *out, size_t cap);

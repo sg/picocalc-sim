@@ -89,7 +89,7 @@ static void make_raw(void)
 void picocalc_sim_usb_serial_out(const uint8_t *data, size_t len)
 {
     if (picocalc_sim_usb_serial_attached(PICOCALC_SIM_TERMINAL_WINDOW))
-        term_feed(data, len);
+        term_feed(term_port(PICOCALC_SIM_PORT_USB), data, len);
     if (!picocalc_sim_usb_serial_attached(PICOCALC_SIM_TERMINAL_CONSOLE))
         return;
     // A log or a pipe gets lines without the carriage returns a terminal needs.
@@ -100,6 +100,14 @@ void picocalc_sim_usb_serial_out(const uint8_t *data, size_t len)
             if (data[i] != '\r')
                 fputc(data[i], stdout);
     fflush(stdout);
+}
+
+// UART output always reaches that UART's terminal, so it holds what the firmware printed before
+// the terminal was shown.
+void picocalc_sim_uart_out(int uart, const uint8_t *data, size_t len)
+{
+    if (uart == 0 || uart == 1)
+        term_feed(term_port(PICOCALC_SIM_PORT_UART0 + uart), data, len);
 }
 
 static void *reader(void *arg)

@@ -1,0 +1,6 @@
+wait 1000
+uart0 send hello uart\r
+wait 1000
+uart1 send abc
+wait 1000
+quit 0

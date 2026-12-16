@@ -13,8 +13,9 @@
 //   usb on|off           (plugs the board's USB port into a host, or unplugs it)
 //   usb send <text>      (sends text to the firmware's USB serial port, which --usb-console opens)
 //   usb copy <file>      (copies a UF2 onto the boot ROM's drive once it is mounted)
-// type and usb send take the rest of the line with C escapes (\n \r \t \e \b \\); key takes
-// chords such as ctrl+c, shift+up, brk or f6.
+//   uart0 send <text>    (sends text to UART0 as a USB-serial adapter on it would; uart1 for UART1)
+// type, usb send and uart0/uart1 send take the rest of the line with C escapes (\n \r \t \e \b \\);
+// key takes chords such as ctrl+c, shift+up, brk or f6.
 
 #define KEY_HOLD_MS 30
 #define KEY_GAP_MS 40
@@ -61,6 +62,17 @@ static void usb_send(int lineno, char *s)
             picocalc_sim_log("script line %d: the USB serial port is not open", lineno);
             return;
         }
+        off += k;
+        if (!k)
+            picocalc_sim_sleep_ns(10000000ull);
+    }
+}
+
+static void uart_send(int uart, char *s)
+{
+    size_t n = unescape(s), off = 0;
+    while (off < n && picocalc_sim_machine_running() && !picocalc_sim_quit_requested(NULL)) {
+        size_t k = picocalc_sim_uart_send(uart, (const uint8_t *)s + off, n - off);
         off += k;
         if (!k)
             picocalc_sim_sleep_ns(10000000ull);
@@ -119,6 +131,8 @@ static void *script_thread(void *arg)
             char err[256];
             if (!picocalc_sim_usb_drive_copy(rest + 5, err, sizeof(err)))
                 picocalc_sim_log("script line %d: %s", lineno, err);
+        } else if ((!strcmp(cmd, "uart0") || !strcmp(cmd, "uart1")) && !strncmp(rest, "send ", 5)) {
+            uart_send(cmd[4] - '0', rest + 5);
         } else if (!strcmp(cmd, "quit")) {
             fclose(f);
             picocalc_sim_request_quit(*rest ? atoi(rest) : 0);

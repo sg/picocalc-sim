@@ -17,6 +17,19 @@
 extern "C" {
 #endif
 
+// The serial ports a terminal can be on: the firmware's USB serial port, or a USB-serial adapter on
+// UART0 (the PicoCalc's USB-C port) or UART1.
+enum {
+    PICOCALC_SIM_PORT_NONE = -1,
+    PICOCALC_SIM_PORT_USB,
+    PICOCALC_SIM_PORT_UART0,
+    PICOCALC_SIM_PORT_UART1,
+    PICOCALC_SIM_PORTS
+};
+// "usb", "uart0", "uart1", or "off" for none; parsing gives -2 for anything else.
+const char *picocalc_sim_port_name(int port);
+int picocalc_sim_port_parse(const char *name);
+
 typedef struct picocalc_sim_options {
     const char *board;
     // The board for when neither board nor the UF2 names one; the window's last.
@@ -46,8 +59,8 @@ typedef struct picocalc_sim_options {
     bool usb_console;
     // [ADDR:]PORT to export the device on over USB/IP, or NULL.
     const char *usbip;
-    // The window's terminal on that port, beside the LCD.
-    bool usb_terminal;
+    // The port the window's terminal beside the LCD shows, or PICOCALC_SIM_PORT_NONE.
+    int terminal;
     const char *wifi_aps[16];
     int wifi_ap_count;
     const char *forwards[16];
@@ -152,6 +165,13 @@ bool picocalc_sim_board_desc(int i, picocalc_sim_board_desc_t *d);
 double picocalc_sim_speed(void);
 
 void picocalc_sim_console_out(int uart, uint8_t byte);
+// What the firmware sent on UART0 or UART1, on the emulation thread.
+void picocalc_sim_uart_out(int uart, const uint8_t *data, size_t len);
+// Sends bytes to the firmware's UART as a USB-serial adapter on its pins would, at the UART's baud
+// rate; returns how many there was room for.
+size_t picocalc_sim_uart_send(int uart, const uint8_t *data, size_t len);
+// The baud rate and format (such as "8N1") the firmware set a UART to; false while it is disabled.
+bool picocalc_sim_uart_config(int uart, unsigned *baud, char format[4]);
 // What the firmware sent on its USB serial port, on the emulation thread.
 void picocalc_sim_usb_serial_out(const uint8_t *data, size_t len);
 // Makes the terminal picocalc-sim runs in the far end of that port, for --usb-console.

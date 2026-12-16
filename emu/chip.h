@@ -168,6 +168,10 @@ typedef struct {
     uint64_t tx_done;
     emu_event_t ev;
     int idx;
+    // What the far end of the line has yet to send, a byte per character time.
+    uint8_t line[4096];
+    unsigned line_head, line_n;
+    emu_event_t line_ev;
 } pl011_t;
 
 typedef struct {
@@ -669,6 +673,8 @@ void pl011_reset(pl011_t *s, int idx);
 uint32_t pl011_read(chip_t *m, pl011_t *s, uint32_t off, bool peek);
 void pl011_write(chip_t *m, pl011_t *s, uint32_t off, uint32_t v);
 void pl011_rx(chip_t *m, int idx, uint8_t byte);
+// Queues bytes for the far end of the line to send; returns how many there was room for.
+size_t pl011_line_send(chip_t *m, int idx, const uint8_t *data, size_t len);
 
 void pio_reset(pio_t *p, int idx);
 uint32_t pio_read(chip_t *m, pio_t *p, uint32_t off, bool peek);

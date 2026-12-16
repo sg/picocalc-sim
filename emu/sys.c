@@ -194,6 +194,7 @@ static void reset_peripherals(chip_t *m, uint32_t newly)
     for (int i = 0; i < 2; i++)
         if (newly & (1u << (26 + i))) {
             ev_cancel(m, &m->uart[i].ev);
+            ev_cancel(m, &m->uart[i].line_ev);
             pl011_reset(&m->uart[i], i);
         }
     if (newly & (1u << 28))

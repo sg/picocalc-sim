@@ -25,7 +25,7 @@ static char path[4096];
 // picocalc-sim.
 static const char *const known[] = {
     "board",   "rom",     "rp2350-rom", "flash", "card",         "fast",  "unthrottled", "trace",
-    "console", "no-wifi", "wifi-ap",    "usb",   "usb-terminal", "usbip", "forward",     "battery",
+    "console", "no-wifi", "wifi-ap",    "usb",   "terminal",     "usbip", "forward",     "battery",
     "charging", "volume", "mute",       "scale", "screenshot-dir",
 };
 
@@ -156,8 +156,13 @@ static void apply(const char *key, const char *v)
         o->forwards[o->forward_count++] = copy(v);
     else if (!strcmp(key, "usb"))
         parse_bool(key, v, &o->usb);
-    else if (!strcmp(key, "usb-terminal"))
-        parse_bool(key, v, &o->usb_terminal);
+    else if (!strcmp(key, "terminal")) {
+        int port = picocalc_sim_port_parse(v);
+        if (port >= PICOCALC_SIM_PORT_NONE)
+            o->terminal = port;
+        else
+            picocalc_sim_log("%s: terminal should be usb, uart0, uart1 or off, not '%s'", path, v);
+    }
     else if (!strcmp(key, "usbip") && *v) {
         o->usbip = copy(v);
         o->usb = true;
@@ -197,6 +202,13 @@ void picocalc_sim_settings_load(const char *const *cli, int ncli)
         }
         *eq = 0;
         char *key = trim(s), *value = trim(eq + 1);
+        // usb-terminal = on is the terminal on the USB serial port.
+        if (!strcmp(key, "usb-terminal")) {
+            bool on = false;
+            parse_bool(key, value, &on);
+            key = "terminal";
+            value = on ? "usb" : "off";
+        }
         if (!is_known(key))
             picocalc_sim_log("%s:%d: unknown setting '%s', kept as it is", path, n, key);
         add(key, value);

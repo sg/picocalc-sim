@@ -58,7 +58,10 @@ static void usage(const char *argv0)
            "                         firmware presents and logs what it finds\n"
            "      --usb-console      --usb, with this terminal on the firmware's USB serial port: what it\n"
            "                         sends is printed and what is typed goes to it; Ctrl+] quits\n"
-           "      --usb-terminal     in the window, show a terminal on that port beside the LCD\n"
+           "      --usb-terminal     --terminal usb\n"
+           "      --terminal PORT    in the window, show a terminal beside the LCD on PORT: usb for the\n"
+           "                         firmware's USB serial port, uart0 for the PicoCalc's USB-C serial port\n"
+           "                         (UART0), uart1 for an adapter on UART1, or off\n"
            "      --usbip [ADDR:]PORT\n"
            "                         --usb, exporting the device over USB/IP on PORT (127.0.0.1 unless\n"
            "                         ADDR is given; * for all interfaces), for `usbip attach -r HOST -b 1-1`\n"
@@ -122,6 +125,7 @@ int main(int argc, char **argv)
         OPT_USB,
         OPT_USB_CONSOLE,
         OPT_USB_TERMINAL,
+        OPT_TERMINAL,
         OPT_USBIP,
         OPT_VOLUME,
         OPT_MUTE,
@@ -154,6 +158,7 @@ int main(int argc, char **argv)
         {"usb", no_argument, NULL, OPT_USB},
         {"usb-console", no_argument, NULL, OPT_USB_CONSOLE},
         {"usb-terminal", no_argument, NULL, OPT_USB_TERMINAL},
+        {"terminal", required_argument, NULL, OPT_TERMINAL},
         {"usbip", required_argument, NULL, OPT_USBIP},
         {"volume", required_argument, NULL, OPT_VOLUME},
         {"mute", no_argument, NULL, OPT_MUTE},
@@ -168,7 +173,7 @@ int main(int argc, char **argv)
     while ((opt = getopt_long(argc, argv, "b:f:c:s:t:h", longopts, NULL)) != -1) {
         for (const struct option *o = longopts; o->name; o++)
             if (o->val == opt && ngiven < (int)(sizeof(given) / sizeof(given[0])))
-                given[ngiven++] = o->name;
+                given[ngiven++] = opt == OPT_USB_TERMINAL ? "terminal" : o->name;
         switch (opt) {
         case 'b': picocalc_sim_opts.board = optarg; break;
         case 'f': picocalc_sim_opts.flash_path = optarg; break;
@@ -203,7 +208,16 @@ int main(int argc, char **argv)
         case OPT_NO_WIFI: picocalc_sim_opts.no_wifi = true; break;
         case OPT_USB: picocalc_sim_opts.usb = true; break;
         case OPT_USB_CONSOLE: picocalc_sim_opts.usb = picocalc_sim_opts.usb_console = true; break;
-        case OPT_USB_TERMINAL: picocalc_sim_opts.usb_terminal = true; break;
+        case OPT_USB_TERMINAL: picocalc_sim_opts.terminal = PICOCALC_SIM_PORT_USB; break;
+        case OPT_TERMINAL: {
+            int port = picocalc_sim_port_parse(optarg);
+            if (port < PICOCALC_SIM_PORT_NONE) {
+                fprintf(stderr, "--terminal takes usb, uart0, uart1 or off, not '%s'\n", optarg);
+                return 2;
+            }
+            picocalc_sim_opts.terminal = port;
+            break;
+        }
         case OPT_USBIP:
             picocalc_sim_opts.usbip = optarg;
             picocalc_sim_opts.usb = true;

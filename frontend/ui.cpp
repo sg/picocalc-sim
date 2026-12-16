@@ -32,10 +32,14 @@ Uint32 dialog_event;
 
 bool show_settings, show_log, show_keys, show_about, show_terminal;
 bool ask_erase, boot_key;
-// The terminal's character cell, and what it has to send that the host has not taken yet.
+// The terminal's character cell, and for each port what it has to send that the firmware has not
+// taken yet. The panel shows one port at a time.
 float term_char_w, term_line_h;
-std::string term_input;
-unsigned term_seen;
+std::string term_input[PICOCALC_SIM_PORTS];
+unsigned term_seen[PICOCALC_SIM_PORTS];
+int term_shown = PICOCALC_SIM_PORT_USB;
+bool term_select_tab;
+const char *const term_tabs[PICOCALC_SIM_PORTS] = {"USB serial", "UART0 (USB-C)", "UART1"};
 
 struct access_point {
     std::string ssid, password;
@@ -472,18 +476,27 @@ float terminal_width()
     return term_char_w * TERM_COLS + st.ScrollbarSize + 2 * (st.WindowPadding.x + st.ChildBorderSize) + 2;
 }
 
-void set_terminal(bool on)
+// The USB serial port stays open while the panel is shown, whichever port it shows, so that
+// switching to a UART does not hang up on the firmware.
+void set_terminal(int port)
 {
+    bool on = port != PICOCALC_SIM_PORT_NONE, was = show_terminal;
+    if (on) {
+        term_select_tab = port != term_shown;
+        term_shown = port;
+    }
     show_terminal = on;
-    picocalc_sim_opts.usb_terminal = on;
-    picocalc_sim_usb_serial_attach(PICOCALC_SIM_TERMINAL_WINDOW, on);
-    remember_on("usb-terminal", on);
-    ui_fit_window(picocalc_sim_opts.scale);
+    picocalc_sim_opts.terminal = port;
+    remember("terminal", picocalc_sim_port_name(port));
+    if (on != was) {
+        picocalc_sim_usb_serial_attach(PICOCALC_SIM_TERMINAL_WINDOW, on);
+        ui_fit_window(picocalc_sim_opts.scale);
+    }
 }
 
 void term_send(const char *s, size_t n)
 {
-    term_input.append(s, n);
+    term_input[term_shown].append(s, n);
 }
 
 // A paste ends lines with Enter, as typing them would.
@@ -501,10 +514,11 @@ void term_paste()
 void term_copy()
 {
     std::string all;
-    term_lock();
-    unsigned n = term_count();
+    term_t *t = term_port(term_shown);
+    term_lock(t);
+    unsigned n = term_count(t);
     for (unsigned i = 0; i < n; i++) {
-        const term_cell_t *l = term_line(i);
+        const term_cell_t *l = term_line(t, i);
         unsigned end = TERM_COLS;
         while (end && l[end - 1].ch == ' ')
             end--;
@@ -512,7 +526,7 @@ void term_copy()
             all += l[x].ch;
         all += '\n';
     }
-    term_unlock();
+    term_unlock(t);
     while (all.size() > 1 && all[all.size() - 1] == '\n' && all[all.size() - 2] == '\n')
         all.pop_back();
     ImGui::SetClipboardText(all.c_str());
@@ -652,6 +666,49 @@ const char *term_status(bool *unplugged)
     return text;
 }
 
+// The divisors give a rate a little off the one asked for, so the standard rate it is close to is
+// what a terminal would be set to.
+unsigned nominal_baud(unsigned baud)
+{
+    static const unsigned rates[] = {300,   600,   1200,   2400,   4800,   9600,   14400,  19200,  28800,
+                                     38400, 57600, 115200, 230400, 460800, 921600, 1000000, 1500000, 3000000};
+    for (unsigned r : rates)
+        if (baud > r - r / 50 && baud < r + r / 50)
+            return r;
+    return baud;
+}
+
+const char *uart_status(int uart)
+{
+    static char text[120];
+    unsigned baud;
+    char format[4];
+    if (!picocalc_sim_machine_running())
+        return "The machine is stopped.";
+    if (picocalc_sim_uart_config(uart, &baud, format))
+        snprintf(text, sizeof(text), "UART%d at %u baud, %s", uart, nominal_baud(baud), format);
+    else
+        snprintf(text, sizeof(text), "UART%d is not enabled by the firmware.", uart);
+    return text;
+}
+
+void port_tabs()
+{
+    if (!ImGui::BeginTabBar("ports"))
+        return;
+    for (int p = 0; p < PICOCALC_SIM_PORTS; p++) {
+        ImGuiTabItemFlags f = term_select_tab && p == term_shown ? ImGuiTabItemFlags_SetSelected : 0;
+        if (ImGui::BeginTabItem(term_tabs[p], nullptr, f)) {
+            // A tab chosen from the menu may take a frame to become the selected one.
+            if (!term_select_tab && p != term_shown)
+                set_terminal(p);
+            ImGui::EndTabItem();
+        }
+    }
+    term_select_tab = false;
+    ImGui::EndTabBar();
+}
+
 void terminal_panel()
 {
     ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -661,13 +718,15 @@ void terminal_panel()
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                              ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar;
-    if (!ImGui::Begin("USB serial", nullptr, flags)) {
+    if (!ImGui::Begin("Terminal", nullptr, flags)) {
         ImGui::End();
         return;
     }
     bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-    bool unplugged;
-    const char *status = term_status(&unplugged);
+    port_tabs();
+    bool unplugged = false;
+    const char *status = term_shown == PICOCALC_SIM_PORT_USB ? term_status(&unplugged)
+                                                             : uart_status(term_shown - PICOCALC_SIM_PORT_UART0);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(status);
     if (unplugged && picocalc_sim_machine_running()) {
@@ -693,49 +752,56 @@ void terminal_panel()
     tip("Copy everything the terminal holds (Ctrl+Shift+C)");
     ImGui::SameLine();
     if (ImGui::SmallButton("Clear"))
-        term_clear();
+        term_clear(term_port(term_shown));
     ImGui::SameLine();
     if (ImGui::SmallButton("Close"))
-        set_terminal(false);
+        set_terminal(PICOCALC_SIM_PORT_NONE);
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, term_colour(TERM_DEFAULT, false));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+    // Each port's screen keeps its own scroll position.
+    ImGui::PushID(term_shown);
     ImGui::BeginChild("screen", ImVec2(0, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNav);
     bool follow = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - term_line_h;
     ImDrawList *dl = ImGui::GetWindowDrawList();
     // The cursor blinks while the terminal has the keyboard, and shows steadily otherwise.
     bool blink_on = !focused || std::fmod(ImGui::GetTime(), 1.0) < 0.6;
-    term_lock();
-    unsigned n = term_count(), gen = term_generation(), cl, cc;
+    term_t *t = term_port(term_shown);
+    term_lock(t);
+    unsigned n = term_count(t), gen = term_generation(t), cl, cc;
     bool cursor_shown;
-    term_cursor(&cl, &cc, &cursor_shown);
+    term_cursor(t, &cl, &cc, &cursor_shown);
     ImGuiListClipper clip;
     clip.Begin((int)n, term_line_h);
     while (clip.Step())
         for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
             ImVec2 at = ImGui::GetCursorScreenPos();
             bool here = cursor_shown && blink_on && (unsigned)i == cl;
-            term_draw_line(dl, at, term_line((unsigned)i), here ? (int)cc : -1);
+            term_draw_line(dl, at, term_line(t, (unsigned)i), here ? (int)cc : -1);
             ImGui::Dummy(ImVec2(term_char_w * TERM_COLS, term_line_h));
         }
-    term_unlock();
-    if (gen != term_seen && follow)
+    term_unlock(t);
+    if (gen != term_seen[term_shown] && follow)
         ImGui::SetScrollHereY(1.0f);
-    term_seen = gen;
+    term_seen[term_shown] = gen;
     ImGui::EndChild();
+    ImGui::PopID();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     if (focused)
         term_keys();
     ImGui::End();
 
-    // What the host could not take yet goes at the next frame, in order.
-    if (!term_input.empty()) {
-        size_t sent = picocalc_sim_usb_serial_send((const uint8_t *)term_input.data(), term_input.size());
+    // What the firmware could not take yet goes at the next frame, in order.
+    for (int p = 0; p < PICOCALC_SIM_PORTS; p++) {
+        std::string &in = term_input[p];
+        if (in.empty())
+            continue;
+        size_t sent = term_port_send(p, (const uint8_t *)in.data(), in.size());
         if (sent)
-            term_input.erase(0, sent);
-        else if (!picocalc_sim_usb_serial_is_open())
-            term_input.clear();
+            in.erase(0, sent);
+        else if (p == PICOCALC_SIM_PORT_USB ? !picocalc_sim_usb_serial_is_open() : !picocalc_sim_machine_running())
+            in.clear();
     }
 }
 
@@ -826,8 +892,15 @@ void menu_bar()
         if (ImGui::MenuItem("Screenshot", "F11", false, running))
             ui_screenshot();
         ImGui::MenuItem("Log", nullptr, &show_log);
-        if (ImGui::MenuItem("USB serial terminal", nullptr, show_terminal))
-            set_terminal(!show_terminal);
+        if (ImGui::BeginMenu("Terminal")) {
+            static const char *const items[PICOCALC_SIM_PORTS] = {"USB serial port", "UART0 (USB-C port)", "UART1"};
+            for (int p = 0; p < PICOCALC_SIM_PORTS; p++) {
+                bool shown = show_terminal && term_shown == p;
+                if (ImGui::MenuItem(items[p], nullptr, shown))
+                    set_terminal(shown ? PICOCALC_SIM_PORT_NONE : p);
+            }
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
@@ -1484,8 +1557,10 @@ void ui_init(SDL_Window *w, SDL_Renderer *r)
     term_char_w = ImGui::CalcTextSize("M").x;
     term_line_h = ImGui::GetTextLineHeight();
     ImGui::EndFrame();
-    if (picocalc_sim_opts.usb_terminal) {
+    if (picocalc_sim_opts.terminal != PICOCALC_SIM_PORT_NONE) {
         show_terminal = true;
+        term_shown = picocalc_sim_opts.terminal;
+        term_select_tab = true;
         picocalc_sim_usb_serial_attach(PICOCALC_SIM_TERMINAL_WINDOW, true);
     }
 }
