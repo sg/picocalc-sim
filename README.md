@@ -25,12 +25,18 @@ on. The board is taken from the image's binary info (`pico2`, `pico2_w`,
 a board isn't specified in either, the application uses the board it last ran (see [Settings file](#settings-file)), and otherwise
 `pico2`.
 
+An ELF file from a build works in place of its UF2 (`./picocalc-sim build/picocalc-app.elf`): its
+loadable segments are written as picotool writes them, into the partition the UF2 would go to, or
+into RAM for a `no_flash` build. Its function names then appear in picocalc-sim's messages about
+faults and lockups, such as `core 0 locked up: undefined instruction at pc=100001e2
+(stop_here+0x2)`, until another image is written.
+
 In the window, Machine › Flash NAME again (Ctrl+F12) writes the UF2 given on the command line, or
 the last one flashed from the menu or dropped on the window, again from its file, as after
 rebuilding it. With Machine › Flash it again when it changes (`--watch`), picocalc-sim looks at the
 file twice a second and flashes it once a build has finished rewriting it, saying so over the LCD.
 A UF2 that lacks some of the blocks its own block counts call for, as one still being written does,
-is refused there and by Flash UF2.
+is refused there and by Flash UF2 or ELF.
 
 Each board's flash persists in `~/.local/share/picocalc-sim/BOARD.flash` (`--flash FILE` to choose,
 `--flash none` to keep it only in memory until picocalc-sim exits, `--erase-flash` to start blank).
@@ -222,11 +228,12 @@ its capacity and FAT volume, and logs the volume's label and INFO_UF2.TXT:
 usb: drive "RP2350" (RPI RP2350, 128 MB), INFO_UF2.TXT "UF2 Bootloader v1.1; Model: Raspberry Pi RP2350; Board-ID: RP2350"
 ```
 
-While it is mounted, Flash UF2 and dropping a UF2 on the window copy the file onto it, as dragging it
-onto the drive on a computer would, and the boot ROM writes the flash itself and restarts into it.
+While it is mounted, Flash UF2 or ELF and dropping a firmware file on the window copy the file onto
+it, as dragging it onto the drive on a computer would, and the boot ROM writes the flash itself and
+restarts into it. An ELF file is made into UF2 blocks first, as `picotool uf2 convert` makes them.
 A script's `usb copy FILE` does the same once the drive has mounted. A UF2 the ROM does not take,
 such as one built for the other chip, leaves it in BOOTSEL, and the host says so. Without a mounted
-drive, Flash UF2 writes the flash directly as before. The ROMs' PICOBOOT interface goes unused
+drive, Flash UF2 or ELF writes the flash directly as before. The ROMs' PICOBOOT interface goes unused
 here; over USB/IP it is picotool's.
 
 #### USB/IP
@@ -324,7 +331,7 @@ chords its keyboard controller uses for them:
 | **F11** | screenshot of the LCD, into the screenshot folder; **Shift+F11** copies the LCD to the clipboard, **Ctrl+Shift+F11** starts or stops recording it as a GIF, **Ctrl+F11** shows the LCD alone or the menus again (emulator only) |
 | **F12** | the Pico's reset; **Shift+F12** resets into BOOTSEL; **Ctrl+F12** flashes the UF2 again from its file |
 
-Drop a UF2 file on the window to flash it, or a `.img` file to insert it as the SD card. Holding a
+Drop a UF2 or ELF file on the window to flash it, or a `.img` file to insert it as the SD card. Holding a
 key currently does not auto-repeat, as on the real keyboard. Key mapping assumes a US layout. On Windows,
 characters that Remote Desktop and similar tools send as Unicode rather than as keys are typed with
 the PicoCalc keys for them. When the
@@ -342,7 +349,7 @@ without quitting:
   the same with F1 held for the first 3 emulated seconds, for a boot loader's menu; Push RESET btn
   (F12), the Pico's own reset, which leaves the keyboard controller, LCD and card as they are; Push
   BOOTSEL btn (Shift+F12), that reset with the Pico's BOOTSEL button held; Power OFF, which reads
-  Power ON while the PicoCalc is off; Flash UF2 (as BOOTSEL's drive would), Flash NAME again
+  Power ON while the PicoCalc is off; Flash UF2 or ELF (as BOOTSEL's drive would), Flash NAME again
   (Ctrl+F12) and Flash it again when it changes (see [Running firmware](#running-firmware)), Erase
   flash and restart, Settings, and Quit.
 - **SD card**: insert an image, or eject the one in the slot. A card has to be ejected before
@@ -652,6 +659,10 @@ of events short, and the emulator crashed.
 
 `ci/flash-again-test.sh` starts `tests/resets`, has a script flash a copy of `tests/uart` cut short,
 which must be refused, and then the whole file, which must replace it.
+
+`tests/elf` starts, prints whether it is in flash or RAM, and locks up inside `stop_here`.
+`ci/elf-test.sh` runs its ELF files, built for flash and for RAM, and checks that each starts, that
+the lockup is reported inside `stop_here`, and that the flash one reaches the same state as its UF2.
 
 `tests/battery` prints the battery level the keyboard controller reports once a second, and
 `ci/battery-test.sh` checks that it holds still by default, runs down and charges at the rate

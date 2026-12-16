@@ -558,6 +558,8 @@ struct chip {
     rp2040_t rp;
 
     bool trace;
+    // The function names of the image last written, for messages; NULL when there are none.
+    const struct elf_symbols *symbols;
 };
 
 extern chip_t *g_chip;

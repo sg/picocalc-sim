@@ -11,11 +11,12 @@
 
 static void usage(const char *argv0)
 {
-    printf("usage: %s [options] [FIRMWARE.uf2]\n"
+    printf("usage: %s [options] [FIRMWARE.uf2|FIRMWARE.elf]\n"
            "\n"
            "Emulates a PicoCalc with an RP2350 or RP2040 board. A UF2 given on the command line is written into\n"
-           "flash as if dropped on the BOOTSEL drive; without one, whatever the flash already holds\n"
-           "boots, as when the PicoCalc is switched on.\n"
+           "flash as if dropped on the BOOTSEL drive, and an ELF file from a build as picotool would\n"
+           "write it; without either, whatever the flash already holds boots, as when the PicoCalc is\n"
+           "switched on.\n"
            "\n"
            "  -b, --board NAME       pico2, pico2_w, pimoroni_pico_plus2_w, pico or pico_w (default: from\n"
            "                         the UF2, otherwise pico2)\n"
@@ -85,8 +86,8 @@ static void usage(const char *argv0)
            "screenshot, Shift+F11 copies the LCD to the clipboard, Ctrl+Shift+F11 starts or stops\n"
            "recording it as a GIF, Ctrl+F11 shows the screen only or the menus again, F12 is the reset\n"
            "button, Shift+F12 resets into BOOTSEL, Ctrl+F12 flashes the UF2 again, and dropping a UF2\n"
-           "file on the window flashes it (a .img file goes in as the SD card). PgUp, PgDn, Home, End,\n"
-           "Insert and Pause are sent as the Shift chords the PicoCalc keyboard uses. What the window\n"
+           "or ELF file on the window flashes it (a .img file goes in as the SD card). PgUp, PgDn, Home,\n"
+           "End, Insert and Pause are sent as the Shift chords the PicoCalc keyboard uses. What the window\n"
            "changes is saved in settings.ini in the data directory for its next launch, where an option\n"
            "given here overrides it; headless runs ignore that file.\n",
            argv0);

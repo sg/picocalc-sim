@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "chip.h"
+#include "elf.h"
 
 // Cortex-M33 (ARMv8-M Mainline with DSP, single-precision FPU and the security extension) for
 // the RP2350, and the ARMv6-M subset when v8 is false.
@@ -819,9 +820,16 @@ bool cpu_irq_wakes(cpu_t *c)
     return n && bp < exec_priority(c, false);
 }
 
+// For messages, the function an address is in, when the image came from an ELF file.
+static const char *fn(const cpu_t *c, uint32_t addr, char buf[96])
+{
+    return elf_symbol_note(c->m->symbols, addr, buf, 96);
+}
+
 static void lockup(cpu_t *c, const char *why)
 {
-    emu_log("core %d locked up: %s at pc=%08x", c->id, why, c->r[15]);
+    char at[96];
+    emu_log("core %d locked up: %s at pc=%08x%s", c->id, why, c->r[15], fn(c, c->r[15], at));
     c->state = CPU_LOCKUP;
     cpu_dump(c);
 }
@@ -1035,8 +1043,10 @@ static void raise_fault(cpu_t *c, unsigned exc, bool secure, uint32_t pc, const 
 {
     c->fault = false;
     c->fault_exc = 0;
-    if (c->m->trace)
-        emu_log("core %d %s at %08x", c->id, why, pc);
+    if (c->m->trace) {
+        char at[96];
+        emu_log("core %d %s at %08x%s", c->id, why, pc, fn(c, pc, at));
+    }
     if (c->v8) {
         bool enabled;
         switch (exc) {
@@ -1081,8 +1091,10 @@ static void take_flagged_fault(cpu_t *c, uint32_t pc, uint32_t it)
 static void undefined(cpu_t *c, uint32_t pc, uint32_t op)
 {
     ufsr_set(c, UFSR_UNDEFINSTR);
-    if (c->m->trace)
-        emu_log("core %d undefined instruction %08x at %08x", c->id, op, pc);
+    if (c->m->trace) {
+        char at[96];
+        emu_log("core %d undefined instruction %08x at %08x%s", c->id, op, pc, fn(c, pc, at));
+    }
     take_fault(c, EXC_USAGEFAULT, pc, "undefined instruction");
 }
 
@@ -2408,9 +2420,10 @@ const char *cpu_state_name(const cpu_t *c)
 
 void cpu_dump(const cpu_t *c)
 {
-    emu_log("core %d %s%s pc=%08x lr=%08x sp=%08x psr=%08x ipsr=%u primask=%u", c->id, cpu_state_name(c),
-            c->ns ? " in Non-secure state" : "", c->r[15], c->r[14], c->r[13], c->apsr, c->ipsr,
-            c->ns ? c->primask_ns : c->primask);
+    char pc_at[96], lr_at[96];
+    emu_log("core %d %s%s pc=%08x%s lr=%08x%s sp=%08x psr=%08x ipsr=%u primask=%u", c->id, cpu_state_name(c),
+            c->ns ? " in Non-secure state" : "", c->r[15], fn(c, c->r[15], pc_at), c->r[14], fn(c, c->r[14], lr_at),
+            c->r[13], c->apsr, c->ipsr, c->ns ? c->primask_ns : c->primask);
     emu_log("  r0=%08x r1=%08x r2=%08x r3=%08x r4=%08x r5=%08x r6=%08x r7=%08x", c->r[0], c->r[1], c->r[2], c->r[3],
             c->r[4], c->r[5], c->r[6], c->r[7]);
     emu_log("  r8=%08x r9=%08x r10=%08x r11=%08x r12=%08x cfsr=%08x hfsr=%08x bfar=%08x", c->r[8], c->r[9], c->r[10],

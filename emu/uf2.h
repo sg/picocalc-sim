@@ -30,11 +30,14 @@ typedef struct {
     size_t missing;
 } uf2_file_t;
 
+// Takes an ELF file too, as picotool does.
 bool uf2_load(const char *path, uf2_file_t *out, char *err, size_t errlen);
-// The file's bytes as they are, for copying onto a boot ROM's drive; NULL, with a reason, unless it
-// is whole 512-byte UF2 blocks.
+// The file's bytes as they are, for copying onto a boot ROM's drive, or an ELF file's made into UF2
+// blocks; NULL, with a reason, for anything else.
 uint8_t *uf2_read_raw(const char *path, size_t *len, char *err, size_t errlen);
 void uf2_free(uf2_file_t *f);
+// The 32-bit word the image puts at an address.
+bool uf2_read32(const uf2_file_t *f, uint32_t addr, uint32_t *v);
 // The board the image was built for, from its binary info ("pico2_w" and so on), or NULL.
 const char *uf2_board_hint(const uf2_file_t *f);
 // Writes the image as the boot ROM's mass-storage download would; returns false with a reason.

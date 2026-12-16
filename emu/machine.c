@@ -12,6 +12,7 @@
 #include "picocalc-sim/devices.h"
 #include "picocalc-sim/net.h"
 #include "picocalc-sim/sim.h"
+#include "elf.h"
 #include "uf2.h"
 
 // The emulation thread. It runs both cores and the peripheral events in short chunks of emulated
@@ -319,6 +320,17 @@ static void flash_load(void)
 // ---------------------------------------------------------------------------------------------
 // UF2 download
 
+// The symbols of the image last written into flash or RAM, while it came from an ELF file. They
+// stay across restarts that write nothing, since the flash keeps the image.
+static elf_symbols_t symbols;
+
+static void wrote_image(const char *path)
+{
+    elf_symbols_free(&symbols);
+    if (elf_symbols_load(path, &symbols))
+        picocalc_sim_log("%zu function names from %s", symbols.count, path);
+}
+
 static bool program_uf2_locked(const char *path, char *err, size_t errlen)
 {
     uf2_file_t f;
@@ -327,6 +339,8 @@ static bool program_uf2_locked(const char *path, char *err, size_t errlen)
     bool ok = uf2_program(&chip, &f, err, errlen);
     bool ram = f.ram;
     uf2_free(&f);
+    if (ok)
+        wrote_image(path);
     if (ok && ram) {
         picocalc_sim_log("loaded %s into %s RAM", path, chip.board->name);
     } else if (ok) {
@@ -383,6 +397,8 @@ static void handle_requests(void)
                 picocalc_sim_log("%s", err);
             else if (!usbhost_drive_copy(&chip, data, len, base_name(path)))
                 picocalc_sim_log("the drive is busy copying another UF2");
+            else
+                wrote_image(path);
             return;
         }
         if (program_uf2_locked(path, err, sizeof(err))) {
@@ -686,6 +702,7 @@ static bool start(uf2_file_t *f)
         return false;
     chip_init(&chip, b);
     chip_ready = true;
+    chip.symbols = &symbols;
     if (picocalc_sim_opts.usb)
         usbhost_init(&chip);
     chip.trace = picocalc_sim_opts.trace;
@@ -740,6 +757,7 @@ static bool start(uf2_file_t *f)
         }
         picocalc_sim_log("wrote %s to %s flash", picocalc_sim_opts.uf2_path, b->name);
         flash_save();
+        wrote_image(picocalc_sim_opts.uf2_path);
     }
     picocalc_sim_log("%s: %s, %u MB flash%s%s", b->name, b->rp2040 ? "RP2040" : "RP2350", b->flash_size >> 20,
               b->psram_size ? ", 8 MB PSRAM" : "",
@@ -760,6 +778,7 @@ static bool start(uf2_file_t *f)
             return false;
         }
         picocalc_sim_log("loaded %s into %s RAM", picocalc_sim_opts.uf2_path, b->name);
+        wrote_image(picocalc_sim_opts.uf2_path);
         chip_reset(&chip, true);
     }
     if (pthread_create(&thread, NULL, machine_main, NULL) != 0) {

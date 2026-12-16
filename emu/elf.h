@@ -1,0 +1,29 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "uf2.h"
+
+// ELF files from a firmware build. Their loadable segments are an image to write as picotool writes
+// an ELF, and their function symbols let the emulator's messages say which function an address is
+// in.
+
+bool elf_file(const char *path);
+// The segments' bytes at their load addresses, in 256-byte pages padded with zeros as picotool pads
+// them when it makes a UF2 of the file. The family is the one the RP2350 image definition block
+// gives, or the RP2040's for an image without one.
+bool elf_load(const char *path, uf2_file_t *out, char *err, size_t errlen);
+
+typedef struct elf_symbols {
+    struct elf_symbol *syms;
+    size_t count;
+    char *names;
+} elf_symbols_t;
+
+// Returns false, with none kept, for a file that is not an ELF or has no function symbols.
+bool elf_symbols_load(const char *path, elf_symbols_t *out);
+void elf_symbols_free(elf_symbols_t *s);
+// " (name+0x12)" for an address inside one of the functions, otherwise "".
+const char *elf_symbol_note(const elf_symbols_t *s, uint32_t addr, char *buf, size_t len);

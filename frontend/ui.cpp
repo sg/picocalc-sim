@@ -464,7 +464,7 @@ void SDLCALL dialog_done(void *kind, const char *const *files, int filter)
 const char *pick_title(int kind)
 {
     switch (kind) {
-    case PICK_UF2: return "UF2 file to flash";
+    case PICK_UF2: return "UF2 or ELF file to flash";
     case PICK_CARD: return "SD card image to insert";
     case PICK_WAV: return "WAV file to record to";
     case PICK_ROM: return "RP2040 boot ROM (b2.elf or a 16 KB image)";
@@ -485,7 +485,7 @@ SDL_Window *dialog_parent(int kind);
 
 void pick(int kind)
 {
-    static const SDL_DialogFileFilter uf2[] = {{"UF2 firmware", "uf2"}, {"All files", "*"}};
+    static const SDL_DialogFileFilter uf2[] = {{"UF2 or ELF firmware", "uf2;elf"}, {"All files", "*"}};
     static const SDL_DialogFileFilter card[] = {{"SD card images", "img;bin"}, {"All files", "*"}};
     static const SDL_DialogFileFilter wav[] = {{"WAV audio", "wav"}};
     static const SDL_DialogFileFilter rom[] = {{"RP2040 boot ROM", "elf;bin"}, {"All files", "*"}};
@@ -1120,10 +1120,11 @@ void menus()
                 southbridge_power_off(picocalc_sim_picocalc.sb, "power button");
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Flash UF2...", nullptr, false, running))
+        if (ImGui::MenuItem("Flash UF2 or ELF...", nullptr, false, running))
             pick(PICK_UF2);
-        tip("Writes it into flash as the BOOTSEL drive would, then resets; with a boot ROM's drive "
-            "mounted on the USB cable, copies it onto that drive for the ROM to write");
+        tip("Writes a UF2 into flash as the BOOTSEL drive would, or an ELF file's contents as picotool "
+            "would, then resets; with a boot ROM's drive mounted on the USB cable, copies it onto that "
+            "drive for the ROM to write");
         std::string again = reload.path.empty() ? std::string("Flash again###again")
                                                 : "Flash " + std::string(base_name(reload.path.c_str())) +
                                                       " again###again";
@@ -1567,7 +1568,7 @@ void keys_contents()
         }
         ImGui::EndTable();
     }
-    note("Dropping a .uf2 file on the window flashes it; dropping a .img file inserts it as the SD card.");
+    note("Dropping a .uf2 or .elf file on the window flashes it; dropping a .img file inserts it as the SD card.");
 }
 
 void about_contents()

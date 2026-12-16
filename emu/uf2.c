@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "elf.h"
 #include "uf2.h"
 
 #define UF2_MAGIC0 0x0a324655u
@@ -10,8 +11,38 @@
 #define UF2_FLAG_NOT_MAIN_FLASH 0x00000001u
 #define UF2_FLAG_FAMILY_ID 0x00002000u
 
+// As picotool's conversion numbers them: the blocks in address order, each with the family.
+static uint8_t *encode(const uf2_file_t *u, size_t *len)
+{
+    uint8_t *data = calloc(u->count, 512);
+    if (!data)
+        return NULL;
+    for (size_t i = 0; i < u->count; i++) {
+        uint8_t *b = data + i * 512;
+        const uf2_block_t *blk = &u->blocks[i];
+        uint32_t words[8] = {UF2_MAGIC0, UF2_MAGIC1, UF2_FLAG_FAMILY_ID, blk->addr, blk->len,
+                             (uint32_t)i, (uint32_t)u->count, blk->family};
+        for (int w = 0; w < 8; w++)
+            wr32le(b + w * 4, words[w]);
+        memcpy(b + 32, blk->data, blk->len);
+        wr32le(b + 508, UF2_MAGIC_END);
+    }
+    *len = u->count * 512;
+    return data;
+}
+
 uint8_t *uf2_read_raw(const char *path, size_t *len, char *err, size_t errlen)
 {
+    if (elf_file(path)) {
+        uf2_file_t u;
+        if (!elf_load(path, &u, err, errlen))
+            return NULL;
+        uint8_t *data = encode(&u, len);
+        uf2_free(&u);
+        if (!data)
+            snprintf(err, errlen, "%s is too big to load", path);
+        return data;
+    }
     FILE *f = fopen(path, "rb");
     if (!f) {
         snprintf(err, errlen, "cannot open %s", path);
@@ -48,6 +79,8 @@ uint8_t *uf2_read_raw(const char *path, size_t *len, char *err, size_t errlen)
 
 bool uf2_load(const char *path, uf2_file_t *out, char *err, size_t errlen)
 {
+    if (elf_file(path))
+        return elf_load(path, out, err, errlen);
     memset(out, 0, sizeof(*out));
     FILE *f = fopen(path, "rb");
     if (!f) {
@@ -121,7 +154,7 @@ static const uf2_block_t *find_block(const uf2_file_t *f, uint32_t addr)
     return NULL;
 }
 
-static bool read32(const uf2_file_t *f, uint32_t addr, uint32_t *v)
+bool uf2_read32(const uf2_file_t *f, uint32_t addr, uint32_t *v)
 {
     uint8_t bytes[4];
     for (int i = 0; i < 4; i++) {
@@ -161,19 +194,19 @@ const char *uf2_board_hint(const uf2_file_t *f)
             base = f->blocks[i].addr;
     for (uint32_t a = base; a < base + 0x1000; a += 4) {
         uint32_t marker;
-        if (!read32(f, a, &marker) || marker != 0x7188ebf2u)
+        if (!uf2_read32(f, a, &marker) || marker != 0x7188ebf2u)
             continue;
         uint32_t start, end, endmark;
-        if (!read32(f, a + 4, &start) || !read32(f, a + 8, &end) || !read32(f, a + 16, &endmark) ||
+        if (!uf2_read32(f, a + 4, &start) || !uf2_read32(f, a + 8, &end) || !uf2_read32(f, a + 16, &endmark) ||
             endmark != 0xe71aa390u)
             continue;
         for (uint32_t p = start; p < end && p < start + 0x400; p += 4) {
             uint32_t ent, hdr, id, str;
-            if (!read32(f, p, &ent) || !read32(f, ent, &hdr) || !read32(f, ent + 4, &id))
+            if (!uf2_read32(f, p, &ent) || !uf2_read32(f, ent, &hdr) || !uf2_read32(f, ent + 4, &id))
                 continue;
             if ((hdr & 0xffff) != 6 || id != 0xb63cffbbu)
                 continue;
-            if (read32(f, ent + 8, &str) && read_str(f, str, name, sizeof(name)))
+            if (uf2_read32(f, ent + 8, &str) && read_str(f, str, name, sizeof(name)))
                 return name;
         }
     }
