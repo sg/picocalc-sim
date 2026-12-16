@@ -18,6 +18,12 @@ bool picocalc_sim_frontend_sdl_available(void);
 void picocalc_sim_script_start(const char *path);
 
 bool picocalc_sim_png_write(const char *path, const uint32_t *argb, int width, int height);
+// The image as a PNG or BMP file's bytes, which the caller frees; NULL if memory runs out.
+uint8_t *picocalc_sim_png_encode(const uint32_t *argb, int width, int height, size_t *len);
+uint8_t *picocalc_sim_bmp_encode(const uint32_t *argb, int width, int height, size_t *len);
+// What the LCD shows, PICOCALC_SIM_LCD_WIDTH by PICOCALC_SIM_LCD_HEIGHT; false while the machine is
+// stopped.
+bool picocalc_sim_lcd_grab(uint32_t *pixels);
 // Saves the LCD as a PNG; on failure, why (if not NULL) says what went wrong.
 bool picocalc_sim_screenshot(const char *path, char *why, size_t whylen);
 // A timestamped PNG in the screenshot directory: path gets its full path, written or not.

@@ -68,11 +68,11 @@ static void usage(const char *argv0)
            "      --trace            log faults, unknown ROM calls and bus errors\n"
            "\n"
            "In the window, the menus change these settings and restart the machine. F11 saves a\n"
-           "screenshot, F12 is the reset button, Shift+F12 resets into BOOTSEL, and dropping a UF2 file on\n"
-           "the window flashes it (a .img file goes in as the SD card). PgUp, PgDn, Home, End, Insert and\n"
-           "Pause are sent as the Shift chords the PicoCalc keyboard uses. What the window changes is\n"
-           "saved in settings.ini in the data directory for its next launch, where an option given here\n"
-           "overrides it; headless runs ignore that file.\n",
+           "screenshot, Shift+F11 copies the LCD to the clipboard, F12 is the reset button, Shift+F12\n"
+           "resets into BOOTSEL, and dropping a UF2 file on the window flashes it (a .img file goes in as\n"
+           "the SD card). PgUp, PgDn, Home, End, Insert and Pause are sent as the Shift chords the\n"
+           "PicoCalc keyboard uses. What the window changes is saved in settings.ini in the data directory\n"
+           "for its next launch, where an option given here overrides it; headless runs ignore that file.\n",
            argv0);
 }
 

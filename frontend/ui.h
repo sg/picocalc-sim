@@ -23,6 +23,8 @@ bool ui_wants_keyboard(void);
 void ui_drop_file(const char *path);
 // Saves a screenshot and shows over the LCD where it went, or why it failed.
 void ui_screenshot(void);
+// Puts the LCD's image on the clipboard and says so over the LCD.
+void ui_copy_screen(void);
 // Must come before every restart, so that a failed one can show what went wrong.
 void ui_restarting(void);
 // True once after Restart + F1 is chosen, for the restart it asked for to hold the key.

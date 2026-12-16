@@ -347,12 +347,34 @@ void choose_shots(const char *dir)
     remember("screenshot-dir", dir);
 }
 
-// What the last screenshot came to, shown over the LCD until `until`.
+// What the last screenshot or copy came to, shown over the LCD until `until`.
 struct {
     bool ok;
-    std::string why, path;
+    std::string title, path;
     Uint64 until;
 } shot_note;
+
+// The LCD's image on the clipboard, in the formats it is offered in.
+struct clip_image {
+    uint8_t *png, *bmp;
+    size_t png_len, bmp_len;
+};
+
+const void *clip_data(void *userdata, const char *mime_type, size_t *size)
+{
+    const clip_image *c = (const clip_image *)userdata;
+    bool png = !strcmp(mime_type, "image/png");
+    *size = png ? c->png_len : c->bmp_len;
+    return png ? c->png : c->bmp;
+}
+
+void clip_free(void *userdata)
+{
+    clip_image *c = (clip_image *)userdata;
+    free(c->png);
+    free(c->bmp);
+    delete c;
+}
 
 void chose(int kind, const char *path)
 {
@@ -891,6 +913,8 @@ void menu_bar()
         ImGui::Separator();
         if (ImGui::MenuItem("Screenshot", "F11", false, running))
             ui_screenshot();
+        if (ImGui::MenuItem("Copy screen", "Shift+F11", false, running))
+            ui_copy_screen();
         ImGui::MenuItem("Log", nullptr, &show_log);
         if (ImGui::BeginMenu("Terminal")) {
             static const char *const items[PICOCALC_SIM_PORTS] = {"USB serial port", "UART0 (USB-C port)", "UART1"};
@@ -1263,7 +1287,7 @@ void screenshot_note()
     Uint64 now = SDL_GetTicks();
     if (now >= shot_note.until)
         return;
-    std::string title = shot_note.ok ? "Screenshot saved" : "Screenshot failed: " + shot_note.why;
+    const std::string &title = shot_note.title;
     const char *name = base_name(shot_note.path.c_str());
     ImGuiViewport *vp = ImGui::GetMainViewport();
     ImGuiStyle &style = ImGui::GetStyle();
@@ -1284,8 +1308,10 @@ void screenshot_note()
     ImGui::PushStyleColor(ImGuiCol_Text, shot_note.ok ? ImVec4(0.45f, 0.85f, 0.45f, 1) : ImVec4(1, 0.45f, 0.4f, 1));
     ImGui::TextWrapped("%s", title.c_str());
     ImGui::PopStyleColor();
-    ImGui::TextWrapped("%s", name);
-    note(shot_note.path.c_str());
+    if (*name) {
+        ImGui::TextWrapped("%s", name);
+        note(shot_note.path.c_str());
+    }
     ImGui::End();
     ImGui::PopStyleVar();
 }
@@ -1641,8 +1667,42 @@ void ui_screenshot(void)
     char path[1100], why[256];
     shot_note.ok = picocalc_sim_screenshot_auto(path, sizeof(path), why, sizeof(why));
     shot_note.path = path;
-    shot_note.why = shot_note.ok ? "" : why;
+    shot_note.title = shot_note.ok ? "Screenshot saved" : std::string("Screenshot failed: ") + why;
     shot_note.until = SDL_GetTicks() + (shot_note.ok ? 4000 : 8000);
+}
+
+// Programs that paste an image take PNG or BMP. SDL puts only the first image format offered on the
+// Windows clipboard, and nearly every Windows program pastes BMP.
+void ui_copy_screen(void)
+{
+    static uint32_t pixels[PICOCALC_SIM_LCD_WIDTH * PICOCALC_SIM_LCD_HEIGHT];
+#ifdef _WIN32
+    static const char *mime_types[] = {"image/bmp", "image/png"};
+#else
+    static const char *mime_types[] = {"image/png", "image/bmp"};
+#endif
+    const char *why = nullptr;
+    clip_image *c = nullptr;
+    if (!picocalc_sim_lcd_grab(pixels)) {
+        why = "the machine is stopped";
+    } else {
+        c = new clip_image{};
+        c->png = picocalc_sim_png_encode(pixels, PICOCALC_SIM_LCD_WIDTH, PICOCALC_SIM_LCD_HEIGHT, &c->png_len);
+        c->bmp = picocalc_sim_bmp_encode(pixels, PICOCALC_SIM_LCD_WIDTH, PICOCALC_SIM_LCD_HEIGHT, &c->bmp_len);
+        if (!c->png || !c->bmp) {
+            why = "out of memory";
+            clip_free(c);
+        } else if (!SDL_SetClipboardData(clip_data, clip_free, c, mime_types, 2)) {
+            // SDL keeps the data even then, and frees it with clip_free when the clipboard next changes.
+            why = SDL_GetError();
+        }
+    }
+    shot_note.ok = why == nullptr;
+    shot_note.path.clear();
+    shot_note.title = why ? std::string("Copy failed: ") + why : "Screen copied to the clipboard";
+    shot_note.until = SDL_GetTicks() + (why ? 8000 : 3000);
+    if (why)
+        picocalc_sim_log("cannot copy the screen: %s", why);
 }
 
 void ui_restarting(void)

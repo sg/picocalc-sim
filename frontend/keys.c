@@ -191,15 +191,21 @@ bool picocalc_sim_keys_chord(const char *spec, unsigned hold_ms)
     return true;
 }
 
-bool picocalc_sim_screenshot(const char *path, char *why, size_t whylen)
+bool picocalc_sim_lcd_grab(uint32_t *pixels)
 {
-    static uint32_t pixels[PICOCALC_SIM_LCD_WIDTH * PICOCALC_SIM_LCD_HEIGHT];
-    char reason[256];
     picocalc_sim_machine_lock();
     bool have = picocalc_sim_picocalc.lcd != NULL;
     if (have)
         st7365p_render(picocalc_sim_picocalc.lcd, pixels, southbridge_lcd_backlight(picocalc_sim_picocalc.sb));
     picocalc_sim_machine_unlock();
+    return have;
+}
+
+bool picocalc_sim_screenshot(const char *path, char *why, size_t whylen)
+{
+    static uint32_t pixels[PICOCALC_SIM_LCD_WIDTH * PICOCALC_SIM_LCD_HEIGHT];
+    char reason[256];
+    bool have = picocalc_sim_lcd_grab(pixels);
     errno = 0;
     if (!have) {
         snprintf(reason, sizeof(reason), "the machine is stopped");
