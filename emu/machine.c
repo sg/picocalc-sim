@@ -580,7 +580,26 @@ static void *machine_main(void *arg)
             pthread_mutex_unlock(&lock);
             picocalc_sim_sleep_ns(10 * 1000000ull);
             pthread_mutex_lock(&lock);
-            host0 = picocalc_sim_mono_ns();
+            uint64_t host = picocalc_sim_mono_ns();
+            // Powered off or in the stand-in ROM's BOOTSEL nothing runs, so with a stop time set the
+            // clock moves on to it without emulating anything; a debugger's halt keeps it still.
+            if (stop_at_ps && !atomic_load(&dbg.halted)) {
+                uint64_t to = picocalc_sim_opts.unthrottled ? stop_at_ps : emu0 + (host - host0) * PS_PER_NS;
+                if (to > stop_at_ps)
+                    to = stop_at_ps;
+                if (to > chip.now) {
+                    chip.now = to;
+                    for (int i = 0; i < 2; i++)
+                        if (chip.core[i].t < to)
+                            chip.core[i].t = to;
+                }
+                if (chip.now >= stop_at_ps) {
+                    atomic_store(&stop_flag, true);
+                    picocalc_sim_request_quit(0);
+                    break;
+                }
+            }
+            host0 = host;
             emu0 = chip.now;
             continue;
         }

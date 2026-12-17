@@ -676,6 +676,12 @@ of SRAM. Unthrottled headless runs are deterministic, so a change that should no
 PICOCALC_SIM_STOP_AT_MS=3000 build/picocalc-sim --headless --unthrottled --trace --flash none --no-card fw.uf2 2>&1 | grep digest
 ```
 
+Powered off, or in the stand-in ROM's BOOTSEL, nothing runs, so the clock moves on to the stop time
+without emulating anything: at once when unthrottled, at device speed otherwise. While GDB has the
+machine halted the clock stays still and the run goes on. `ci/bootsel-stop-test.sh` starts the
+Pico 2 with erased flash on Raspberry Pi's ROM and the stand-in, at both speeds, and checks that
+each run stops at exactly the time given.
+
 `PICOCALC_SIM_RESTART_AT_MS=MS` restarts the machine once at that emulated time, as the script
 command `restart` does, and the run then starts again from power-on. Nothing of the first run may
 survive it, so with `PICOCALC_SIM_STOP_AT_MS` the second run's digest must match a fresh launch's

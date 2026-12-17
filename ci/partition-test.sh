@@ -16,10 +16,8 @@ python3 -I "$here/partition-loader.py" make "$work/loader.uf2" || exit 1
 for app in elf-pico2.uf2 elf-pico2.elf; do
     for rom in A4 stand-in; do
         rm -f "$work/flash.bin"
-        # Raspberry Pi's ROM writes the loader because the stand-in, with nothing bootable in flash,
-        # waits in BOOTSEL beyond PICOCALC_SIM_STOP_AT_MS.
-        PICOCALC_SIM_STOP_AT_MS=50 timeout 60 "$picocalc_sim" --headless --flash "$work/flash.bin" --erase-flash \
-            --no-card --board pico2 "$work/loader.uf2" >/dev/null 2>"$work/err.log"
+        PICOCALC_SIM_STOP_AT_MS=50 timeout 60 "$picocalc_sim" --headless --rp2350-rom $rom --flash "$work/flash.bin" \
+            --erase-flash --no-card --board pico2 "$work/loader.uf2" >/dev/null 2>"$work/err.log"
         PICOCALC_SIM_STOP_AT_MS=300 timeout 60 "$picocalc_sim" --headless --rp2350-rom $rom --console \
             --flash "$work/flash.bin" --no-card --board pico2 "$dir/$app" >"$work/out.log" 2>"$work/err.log"
         rc=$?
