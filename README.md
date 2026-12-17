@@ -204,7 +204,7 @@ waits for the port to open, and output to a file or pipe loses its carriage retu
 42
 ```
 
-In the picocalc-sim application, View › Terminal › USB serial port (or `--terminal usb`) opens the
+In the picocalc-sim application, Debug › Terminal › USB serial port (or `--terminal usb`) opens the
 same terminal beside the LCD, the window widening to make room for it, and works on Windows too,
 where `picocalc-sim.exe` has no console. It is an 80 by 24 VT100 screen with 2000 lines of history, colours, and the cursor
 keys, editing keys and cursor position reports that line editors and full-screen programs use.
@@ -271,7 +271,7 @@ BOOTSEL, and `tests/usbserial` appears as `/dev/ttyACM0`.
 ### UART
 
 UART0 is the PicoCalc's USB-C serial port, where ClockworkPi's PicoMite build puts its console.
-View › Terminal › UART0 (USB-C port) or UART1 (or `--terminal uart0`, `--terminal uart1`) shows a
+Debug › Terminal › UART0 (USB-C port) or UART1 (or `--terminal uart0`, `--terminal uart1`) shows a
 terminal on that UART beside the LCD, as a terminal program on a computer connected to the port
 would. The tabs at the top of the terminal switch between the USB serial port and the two UARTs.
 Each keeps its own history, and the USB serial port stays open while the terminal is shown,
@@ -402,21 +402,22 @@ without quitting:
 - **Sound**: mute, volume, and recording to a WAV file from now on.
 - **View**: window scale from 1x to 4x in half steps, screenshot (F11), copy screen (Shift+F11),
   record GIF (Ctrl+Shift+F11), screen only (Ctrl+F11), which leaves out the menu bar and terminal so
-  the window is the LCD alone and a right-click on it brings up the menus, always on top, a log of
-  picocalc-sim's messages, and the terminal on the USB serial port, UART0 or UART1 (see [USB](#usb)
-  and [UART](#uart)). The LCD fills the window as it is resized: at a whole multiple of its 320
-  pixels each LCD pixel is a square of screen pixels, and at any other size SDL's pixel-art scaling
-  keeps every LCD pixel the same size, blending only the screen pixel where two meet (SDL's software
-  renderer, used where there is no GPU, has no such scaling and draws some LCD pixels a screen pixel
-  wider than others). A screenshot is saved as `picocalc-DATE-TIME-N.png`, and a notice over the LCD
-  gives its file name and full path for a few seconds, or why it could not be saved. Copy screen
-  puts the same 320x320 image on the clipboard as PNG and BMP, for pasting into a document or image
-  editor; on Windows programs get the BMP. Record GIF saves `picocalc-DATE-TIME-N.gif` in the same
-  folder when it is stopped, or when the machine restarts or quits. It looks at the LCD every 20 ms
-  of emulated time and keeps a frame whenever it has changed, so the GIF plays at the PicoCalc's own
-  pace however fast the emulation ran, and `--gif FILE` does the same from the command line,
-  headless too. A frame whose changed pixels hold more than 255 colours, such as a photo or the
-  panel's power-on noise, keeps fewer bits of each colour.
+  the window is the LCD alone and a right-click on it brings up the menus, and always on top. The
+  LCD fills the window as it is resized: at a whole multiple of its 320 pixels each LCD pixel is a
+  square of screen pixels, and at any other size SDL's pixel-art scaling keeps every LCD pixel the
+  same size, blending only the screen pixel where two meet (SDL's software renderer, used where
+  there is no GPU, has no such scaling and draws some LCD pixels a screen pixel wider than others).
+  A screenshot is saved as `picocalc-DATE-TIME-N.png`, and a notice over the LCD gives its file name
+  and full path for a few seconds, or why it could not be saved. Copy screen puts the same 320x320
+  image on the clipboard as PNG and BMP, for pasting into a document or image editor; on Windows
+  programs get the BMP. Record GIF saves `picocalc-DATE-TIME-N.gif` in the same folder when it is
+  stopped, or when the machine restarts or quits. It looks at the LCD every 20 ms of emulated time
+  and keeps a frame whenever it has changed, so the GIF plays at the PicoCalc's own pace however
+  fast the emulation ran, and `--gif FILE` does the same from the command line, headless too. A
+  frame whose changed pixels hold more than 255 colours, such as a photo or the panel's power-on
+  noise, keeps fewer bits of each colour.
+- **Debug**: a log of picocalc-sim's messages, and the terminal on the USB serial port, UART0 or
+  UART1 (see [USB](#usb) and [UART](#uart)).
 
 Settings, the Log, Keyboard and About open in windows of their own that stay above the PicoCalc's,
 beside it where the screen has room, so they are as big as they need to be at any scale. Settings

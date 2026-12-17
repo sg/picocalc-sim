@@ -1254,7 +1254,9 @@ void menus()
             SDL_SetWindowAlwaysOnTop(window, picocalc_sim_opts.always_on_top);
             remember_on("always-on-top", picocalc_sim_opts.always_on_top);
         }
-        ImGui::Separator();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Debug")) {
         ImGui::MenuItem("Log", nullptr, &show_log);
         if (ImGui::BeginMenu("Terminal")) {
             static const char *const items[PICOCALC_SIM_PORTS] = {"USB serial port", "UART0 (USB-C port)", "UART1"};
