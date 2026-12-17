@@ -2911,9 +2911,17 @@ void debugger_peripherals()
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("rows", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    if (ImGui::BeginTable("rows", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+    // The value column is only as wide as the values that have a note beside them. A value with no
+    // note, such as a list of active exceptions, runs on into the empty note column instead of
+    // pushing every note to the right.
+    float value_w = 0;
+    for (auto &r : dbgw.rows)
+        if (r.note[0])
+            value_w = std::max(value_w, ImGui::CalcTextSize(r.value).x);
+    float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    if (ImGui::BeginTable("rows", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_NoClip)) {
         ImGui::TableSetupColumn("Name");
-        ImGui::TableSetupColumn("Value");
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, value_w);
         ImGui::TableSetupColumn("Note", ImGuiTableColumnFlags_WidthStretch);
         for (auto &r : dbgw.rows) {
             ImGui::TableNextRow();
@@ -2926,7 +2934,13 @@ void debugger_peripherals()
                 ImGui::Unindent(r.depth * em);
             }
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(r.value);
+            if (r.note[0]) {
+                ImGui::TextUnformatted(r.value);
+            } else {
+                ImGui::PushTextWrapPos(right - ImGui::GetWindowPos().x + ImGui::GetScrollX());
+                ImGui::TextWrapped("%s", r.value);
+                ImGui::PopTextWrapPos();
+            }
             ImGui::TableNextColumn();
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::TextWrapped("%s", r.note);
