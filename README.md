@@ -326,6 +326,67 @@ PicoCalc restarts, and the menu bar says when GDB has the machine halted.
 arm-none-eabi-gdb build/app.elf -ex "target remote :3333"
 ```
 
+#### A session with the test program
+
+`tests/gdb/gdb-pico2.elf`, in the source tree, counts in a loop until a debugger sets `release`,
+then prints it and stops at a BKPT. This session has GDB load it into empty flash and debug it:
+
+```sh
+./picocalc-sim --board pico2 --gdb 3333 --flash none --terminal uart0
+gdb-multiarch tests/gdb/gdb-pico2.elf
+```
+
+`--flash none` keeps the flash in memory, so `load` leaves the board's flash file, and whatever
+uf2loader and apps it holds, as they were. `--terminal uart0` shows what the program prints. The
+comments say what GDB shows:
+
+```
+(gdb) target remote :3333            # both cores halt in the boot ROM; info threads lists them
+(gdb) load                           # writes the ELF into flash
+(gdb) monitor reset halt             # resets, and halts at the boot ROM's first instruction
+(gdb) maintenance flush register-cache
+(gdb) break count
+(gdb) continue                       # the boot ROM boots the program: Breakpoint 1, ... in count ()
+(gdb) bt                             # count () called from main ()
+(gdb) x/dw &counter                  # 0, and 1 after another continue
+(gdb) stepi
+(gdb) info registers pc sp lr
+(gdb) thread 2                       # core 1, still waiting in the boot ROM
+(gdb) thread 1
+(gdb) delete
+(gdb) continue                       # then Ctrl+C a few seconds later: SIGINT ... in sleep_until ()
+(gdb) set {unsigned}&release = 42
+(gdb) continue                       # the terminal shows GDB TEST RELEASED 42; GDB stops at the BKPT
+(gdb) set $pc = $pc + 2              # steps past the BKPT
+(gdb) detach                         # the program runs on and prints GDB TEST DONE
+```
+
+The test program keeps its function names but has no debug information, which is why it takes
+`x/dw &counter` and `set {unsigned}&release = 42`. A program built with debug information takes
+`p counter` and `set var release = 42`, and `list`, `next` and `step` work through its source. GDB
+is not told that the cores run on after `monitor reset`, so `monitor reset halt` followed by
+`continue` is the pair to use.
+
+#### Firmware run from a UF2
+
+A UF2 holds what a build puts in flash, without its symbols; the ELF file the same build writes
+beside it holds them. GDB needs only the ELF, for function names, types and line numbers, while the
+PicoCalc runs the UF2 as it normally would: given on the command line, installed from uf2loader's
+menu, or already in flash. There is no `load`:
+
+```sh
+./picocalc-sim --board pico2 --gdb 3333
+gdb-multiarch build/app.elf -ex "target remote :3333"
+```
+
+The ELF has to come from the same build as the UF2, as any change moves the addresses. Apps that
+uf2loader installs run at the addresses they were built for: on the RP2350 the boot ROM maps the app
+partition to 0x10000000, and on the RP2040 apps sit at the start of flash. `load` writes flash as a
+probe does, taking the ELF's addresses as flash offsets without that mapping, so with uf2loader in
+flash it would write the app over the loader; install apps through its menu instead. With no ELF at
+all, GDB still connects and works at the instruction level: `x/8i $pc`, the registers, `break
+*ADDRESS`, `stepi`, and memory and peripheral registers, which show what a firmware is waiting on.
+
 ### SD card files
 
 SD card › Files opens a window on the files in a card image: the card in the slot, or the last one
