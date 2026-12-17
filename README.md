@@ -387,6 +387,36 @@ flash it would write the app over the loader; install apps through its menu inst
 all, GDB still connects and works at the instruction level: `x/8i $pc`, the registers, `break
 *ADDRESS`, `stepi`, and memory and peripheral registers, which show what a firmware is waiting on.
 
+### Debugger
+
+Debug › Debugger opens a window on the machine that needs no toolchain or GDB: the code each core is
+running, disassembled as objdump writes it, the registers, memory, and how each peripheral is set
+up. Opening it only watches: the machine runs on, the window reads it ten times a second, and a BKPT
+raises a HardFault as it does with nothing attached. Halt (F5), Step (F11), Step over (F10) or
+setting a breakpoint makes the window the machine's debugger, as GDB is once it connects, so a BKPT
+halts the machine instead. Detach, or closing the window, clears the window's breakpoints and lets
+the machine run.
+
+- **Code**: the instructions around the selected core's pc, with function names when an ELF file
+  was loaded, the function each branch goes to and the value each literal load reads. Clicking left
+  of an address sets or clears a breakpoint, and right-clicking a line offers Run to here and Show
+  in memory. The box above takes an address, a register or a function name, and Follow pc keeps the
+  pc in view. The registers beside the code are highlighted where the last step or run changed
+  them, and while the machine is halted a double-click changes one. Step over runs a call (BL or
+  BLX) through to its return.
+- **Memory**: 16 bytes a line as the selected core sees it, its SIO and PPB included. Reading
+  memory here changes nothing in the machine: a peripheral register whose read would take something
+  from it, such as a FIFO or a spinlock, shows as ?? instead. Clicking a byte changes it, except in
+  flash, which changes only when a UF2 is flashed.
+- **Peripherals**: a view each for the cores (mode, stacks, pending and active exceptions, SysTick
+  and the fault registers), interrupts, GPIO, UART, SPI, I2C, PIO (with each state machine's
+  program disassembled), DMA, PWM, timers, clocks, resets, the watchdog, SIO, ADC and USB, decoded
+  into rates, pins and modes. PIO state machines, DMA channels and PWM slices that are still as
+  reset are left out.
+
+The window and GDB can be attached together. Either one halts and runs both cores, each keeps its
+own breakpoints, and the machine runs again only when the last of them detaches.
+
 ### SD card files
 
 SD card › Files opens a window on the files in a card image: the card in the slot, or the last one
@@ -477,8 +507,8 @@ without quitting:
   fast the emulation ran, and `--gif FILE` does the same from the command line, headless too. A
   frame whose changed pixels hold more than 255 colours, such as a photo or the panel's power-on
   noise, keeps fewer bits of each colour.
-- **Debug**: a log of picocalc-sim's messages, and the terminal on the USB serial port, UART0 or
-  UART1 (see [USB](#usb) and [UART](#uart)).
+- **Debug**: the [Debugger](#debugger), a log of picocalc-sim's messages, and the terminal on the
+  USB serial port, UART0 or UART1 (see [USB](#usb) and [UART](#uart)).
 
 Settings, the Log, Keyboard and About open in windows of their own that stay above the PicoCalc's,
 beside it where the screen has room, so they are as big as they need to be at any scale. Settings
@@ -575,6 +605,14 @@ the command line is written again and the card stays in the slot (unlike the men
 `usb copy FILE` copies a UF2 onto a boot ROM's drive once it is mounted. `flash FILE` flashes a UF2
 as dropping it on the window does. `uart0 send TEXT` and `uart1 send TEXT` send text to a UART at
 its baud rate. `quit N` sets the exit code.
+
+`debug` does what the [Debugger](#debugger) window does: `debug halt`, `debug run` and `debug
+detach`; `debug step` and `debug over`, with the core (0 unless given); `debug break ADDRESS` and
+`debug clear ADDRESS`; `debug write ADDRESS VALUE`, which writes VALUE (decimal, or hex after 0x)
+as a 32-bit word; `debug wait MS`, which waits up to that long (5000 ms unless given) for the
+machine to halt; and `debug dump FILE [ADDRESS LENGTH]`, which saves what the window shows as text,
+with that much memory as well. An address is hex, a register or a symbol from the ELF file, with an
+optional `+` or `-` offset. A command that cannot be done is logged with its line number.
 
 ## How it works
 
@@ -787,7 +825,9 @@ left as it was, and that the app boots from the partition on Raspberry Pi's ROM 
 `ci/gdb-test.sh` runs it on the Pico 2 and the Pico with the GDB server on, and `ci/gdb-client.py`
 debugs it over the protocol as GDB would: halting on attach and on request, a breakpoint and a step,
 memory and registers through each core, the BKPT, programming flash, and a reset that halts in the
-boot ROM.
+boot ROM. `ci/debugger-test.sh` runs it under a script's `debug` commands instead, as the Debugger
+window would: watching, halting, a breakpoint and a step, the BKPT halting and, once detached,
+raising a HardFault, and memory reads that leave a UART's FIFO and the SIO's FIFO as they were.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

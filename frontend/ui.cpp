@@ -19,6 +19,7 @@
 #include "misc/cpp/imgui_stdlib.h"
 
 #include "cardimg.h"
+#include "picocalc-sim/debugger.h"
 #include "picocalc-sim/devices.h"
 #include "picocalc-sim/frontend.h"
 #include "picocalc-sim/sim.h"
@@ -34,7 +35,7 @@ float content_scale = 1.0f;
 float menu_height, bar_height;
 Uint32 dialog_event;
 
-bool show_settings, show_log, show_keys, show_about, show_terminal, show_files;
+bool show_settings, show_log, show_keys, show_about, show_terminal, show_files, show_debugger;
 bool ask_erase, boot_key;
 // The terminal's character cell, and for each port what it has to send that the firmware has not
 // taken yet. The panel shows one port at a time.
@@ -1257,6 +1258,8 @@ void menus()
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Debug")) {
+        ImGui::MenuItem("Debugger", nullptr, &show_debugger);
+        tip("Registers, code, memory and the peripherals, with halting, stepping and breakpoints");
         ImGui::MenuItem("Log", nullptr, &show_log);
         if (ImGui::BeginMenu("Terminal")) {
             static const char *const items[PICOCALC_SIM_PORTS] = {"USB serial port", "UART0 (USB-C port)", "UART1"};
@@ -2462,6 +2465,510 @@ void files_closed()
     files.entries.clear();
 }
 
+// The Debugger window: what it last read from the machine, which it reads again ten times a second
+// while the machine runs and at once after anything it does.
+struct debugger_t {
+    picocalc_sim_dbg_status_t st{};
+    int core = 0;
+    std::vector<picocalc_sim_dbg_reg_t> regs;
+    // The registers as they were when the machine last started running or stepping, to show which
+    // changed.
+    std::vector<uint32_t> before;
+    std::vector<picocalc_sim_dbg_insn_t> code;
+    std::vector<uint32_t> bps;
+    bool follow = true;
+    uint32_t code_at = 0;
+    int code_lines = 32;
+    std::string code_goto, mem_goto = "20000000";
+    uint32_t mem_at = 0x20000000;
+    int mem_rows = 16;
+    uint8_t mem[64 * 16];
+    bool mem_ok[64 * 16];
+    int view = 0;
+    std::vector<picocalc_sim_dbg_row_t> rows;
+    uint64_t read_ns = 0;
+    bool stale = true;
+    std::string message;
+    int edit_reg = -1;
+    bool edit_focus = false;
+    uint32_t edit_byte = 0;
+    std::string edit_text;
+} dbgw;
+
+uint32_t debugger_reg(const char *name)
+{
+    for (auto &r : dbgw.regs)
+        if (!strcmp(r.name, name))
+            return r.value;
+    return 0;
+}
+
+void debugger_read()
+{
+    picocalc_sim_dbg_status(&dbgw.st);
+    dbgw.read_ns = picocalc_sim_mono_ns();
+    dbgw.stale = false;
+    if (!dbgw.st.ready)
+        return;
+    picocalc_sim_dbg_reg_t regs[80];
+    int n = std::min(picocalc_sim_dbg_registers(dbgw.core, regs, 80), 80);
+    dbgw.regs.assign(regs, regs + n);
+    uint32_t pc = debugger_reg("pc");
+    bool shown = false;
+    for (size_t i = 0; i + 4 < dbgw.code.size() && !shown; i++)
+        shown = dbgw.code[i].addr == pc;
+    if (dbgw.follow && !shown)
+        dbgw.code_at = picocalc_sim_dbg_back(dbgw.core, pc, dbgw.code_lines / 3);
+    dbgw.code.resize((size_t)dbgw.code_lines);
+    picocalc_sim_dbg_disassemble(dbgw.core, dbgw.code_at, dbgw.code_lines, dbgw.code.data());
+    uint32_t bps[64];
+    n = std::min(picocalc_sim_dbg_breakpoints(bps, 64), 64);
+    dbgw.bps.assign(bps, bps + n);
+    picocalc_sim_dbg_peek(dbgw.core, dbgw.mem_at, dbgw.mem, dbgw.mem_ok, (size_t)dbgw.mem_rows * 16);
+    dbgw.rows.resize(512);
+    n = picocalc_sim_dbg_view(dbgw.view, dbgw.rows.data(), (int)dbgw.rows.size());
+    if (n > (int)dbgw.rows.size()) {
+        dbgw.rows.resize((size_t)n);
+        n = picocalc_sim_dbg_view(dbgw.view, dbgw.rows.data(), n);
+    }
+    dbgw.rows.resize((size_t)std::min(n, (int)dbgw.rows.size()));
+}
+
+// Remembers the registers before the machine moves on, so that those it changes stand out after.
+void debugger_moving()
+{
+    dbgw.before.clear();
+    for (auto &r : dbgw.regs)
+        dbgw.before.push_back(r.value);
+    dbgw.stale = true;
+    dbgw.message.clear();
+}
+
+bool debugger_has_bp(uint32_t addr)
+{
+    return std::find(dbgw.bps.begin(), dbgw.bps.end(), addr) != dbgw.bps.end();
+}
+
+void debugger_toggle_bp(uint32_t addr)
+{
+    if (!picocalc_sim_dbg_breakpoint(addr, !debugger_has_bp(addr)))
+        dbgw.message = "No room for another breakpoint.";
+    dbgw.stale = true;
+}
+
+// Reads an address the user typed, saying why one could not be used.
+bool debugger_address(const std::string &text, uint32_t *addr)
+{
+    if (picocalc_sim_dbg_address(dbgw.core, text.c_str(), addr))
+        return true;
+    dbgw.message = "\"" + text + "\" is not an address, register or symbol.";
+    return false;
+}
+
+void debugger_toolbar()
+{
+    const picocalc_sim_dbg_status_t &st = dbgw.st;
+    bool keys = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput;
+    ImGui::BeginDisabled(!st.ready);
+    if (st.halted) {
+        if (ImGui::Button("Run") || (keys && ImGui::IsKeyPressed(ImGuiKey_F5, false))) {
+            debugger_moving();
+            picocalc_sim_dbg_run();
+        }
+        tip("Lets the machine run on (F5)");
+    } else {
+        if (ImGui::Button("Halt") || (keys && ImGui::IsKeyPressed(ImGuiKey_F5, false))) {
+            debugger_moving();
+            picocalc_sim_dbg_halt();
+        }
+        tip("Stops both cores, which makes this window the machine's debugger (F5)");
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!st.halted);
+    if (ImGui::Button("Step") || (st.halted && keys && ImGui::IsKeyPressed(ImGuiKey_F11, false))) {
+        debugger_moving();
+        picocalc_sim_dbg_step(dbgw.core);
+    }
+    tip("Runs one instruction on the core shown (F11)");
+    ImGui::SameLine();
+    if (ImGui::Button("Step over") || (st.halted && keys && ImGui::IsKeyPressed(ImGuiKey_F10, false))) {
+        debugger_moving();
+        picocalc_sim_dbg_step_over(dbgw.core);
+    }
+    tip("Runs one instruction, or a whole call until it returns (F10)");
+    ImGui::EndDisabled();
+    for (int c = 0; c < 2; c++) {
+        ImGui::SameLine();
+        char label[16];
+        snprintf(label, sizeof(label), "Core %d", c);
+        if (ImGui::RadioButton(label, dbgw.core == c)) {
+            dbgw.core = c;
+            dbgw.follow = true;
+            dbgw.before.clear();
+            dbgw.stale = true;
+        }
+    }
+    ImGui::EndDisabled();
+    if (st.attached) {
+        ImGui::SameLine();
+        if (ImGui::Button("Detach")) {
+            picocalc_sim_dbg_detach();
+            dbgw.stale = true;
+        }
+        tip("Takes away this window's breakpoints, lets the machine run, and makes a BKPT raise a "
+            "HardFault again");
+    }
+
+    if (!st.ready) {
+        ImGui::TextUnformatted("No machine is running.");
+    } else if (st.halted) {
+        const char *at = strstr(st.core[st.stop_core], " at ");
+        at = at ? at + 4 : st.core[st.stop_core];
+        if (st.why)
+            ImGui::Text("Halted: core %d reached a %s at %s", st.stop_core, st.why, at);
+        else
+            ImGui::Text("Halted: core %d at %s", st.stop_core, at);
+    } else {
+        ImGui::Text("Running: core 0 %s; core 1 %s", st.core[0], st.core[1]);
+    }
+    if (st.attached)
+        note("Attached as the machine's debugger: a BKPT halts the machine.");
+    else
+        note("Watching: a BKPT raises a HardFault. Halting, stepping or setting a breakpoint makes this window "
+             "the machine's debugger.");
+    if (st.gdb)
+        note("A debugger on the GDB server is attached too.");
+    if (!dbgw.message.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
+        ImGui::TextWrapped("%s", dbgw.message.c_str());
+        ImGui::PopStyleColor();
+    }
+}
+
+void debugger_code()
+{
+    float em = ImGui::GetFontSize();
+    ImGui::BeginChild("code", ImVec2(-25 * em, 0), ImGuiChildFlags_Borders);
+    ImGui::SetNextItemWidth(16 * em);
+    if (ImGui::InputTextWithHint("##goto", "address or function", &dbgw.code_goto,
+                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
+        uint32_t addr;
+        if (debugger_address(dbgw.code_goto, &addr)) {
+            dbgw.code_at = addr & ~1u;
+            dbgw.follow = false;
+            dbgw.message.clear();
+        }
+        dbgw.stale = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Follow pc", &dbgw.follow))
+        dbgw.stale = true;
+    tip("Keeps the instruction the core is at in view");
+    float line = ImGui::GetTextLineHeightWithSpacing();
+    int lines = std::max(4, (int)(ImGui::GetContentRegionAvail().y / line) - 1);
+    if (lines != dbgw.code_lines) {
+        dbgw.code_lines = lines;
+        dbgw.stale = true;
+    }
+    uint32_t pc = debugger_reg("pc");
+    if (ImGui::BeginTable("insns", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
+        ImGui::TableSetupColumn("bp", ImGuiTableColumnFlags_WidthFixed, 2.5f * em);
+        ImGui::TableSetupColumn("addr");
+        ImGui::TableSetupColumn("raw");
+        ImGui::TableSetupColumn("insn", ImGuiTableColumnFlags_WidthStretch);
+        int shown = 0;
+        for (auto &in : dbgw.code) {
+            if (shown++ >= dbgw.code_lines)
+                break;
+            ImGui::PushID((int)in.addr);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            bool at_pc = in.addr == pc && dbgw.st.ready;
+            ImVec2 cell = ImGui::GetCursorScreenPos();
+            ImGui::Selectable("##row", at_pc, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && ImGui::GetMousePos().x < cell.x + 2.5f * em)
+                debugger_toggle_bp(in.addr);
+            if (ImGui::BeginPopupContextItem("line")) {
+                if (ImGui::MenuItem(debugger_has_bp(in.addr) ? "Clear breakpoint" : "Set breakpoint"))
+                    debugger_toggle_bp(in.addr);
+                if (ImGui::MenuItem("Run to here", nullptr, false, dbgw.st.ready)) {
+                    debugger_moving();
+                    picocalc_sim_dbg_run_to(in.addr);
+                }
+                if (ImGui::MenuItem("Show in memory")) {
+                    dbgw.mem_at = in.addr & ~15u;
+                    char hex[16];
+                    snprintf(hex, sizeof(hex), "%08x", in.addr);
+                    dbgw.mem_goto = hex;
+                    dbgw.stale = true;
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::SameLine(0, 0);
+            ImGui::SetCursorScreenPos(cell);
+            if (debugger_has_bp(in.addr)) {
+                ImVec2 c(cell.x + 0.6f * em, cell.y + 0.5f * ImGui::GetTextLineHeight());
+                ImGui::GetWindowDrawList()->AddCircleFilled(c, 0.35f * em, IM_COL32(220, 60, 50, 255));
+            }
+            ImGui::SetCursorScreenPos(ImVec2(cell.x + 1.2f * em, cell.y));
+            ImGui::TextUnformatted(at_pc ? ">" : " ");
+            ImGui::TableNextColumn();
+            if (in.label[0]) {
+                ImGui::TextDisabled("%08x", in.addr);
+                ImGui::SetItemTooltip("%s", in.label);
+            } else {
+                ImGui::Text("%08x", in.addr);
+            }
+            ImGui::TableNextColumn();
+            if (in.len == 4)
+                ImGui::TextDisabled("%04x %04x", in.hw[0], in.hw[1]);
+            else
+                ImGui::TextDisabled("%04x     ", in.hw[0]);
+            ImGui::TableNextColumn();
+            std::string text = in.text;
+            std::replace(text.begin(), text.end(), '\t', ' ');
+            if (in.label[0]) {
+                ImGui::TextColored(ImVec4(0.55f, 0.8f, 1.0f, 1.0f), "<%s>", in.label);
+                ImGui::SameLine();
+            }
+            ImGui::TextUnformatted(text.c_str());
+            if (in.comment[0]) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("@ %s", in.comment);
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    float wheel = ImGui::GetIO().MouseWheel;
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && wheel != 0 && !dbgw.code.empty()) {
+        dbgw.follow = false;
+        if (wheel < 0)
+            dbgw.code_at = dbgw.code[std::min<size_t>(3, dbgw.code.size() - 1)].addr;
+        else
+            dbgw.code_at = picocalc_sim_dbg_back(dbgw.core, dbgw.code_at, 3);
+        dbgw.stale = true;
+    }
+    ImGui::EndChild();
+
+    ImGui::SameLine();
+    ImGui::BeginChild("regs", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    bool fp_open = true;
+    if (ImGui::BeginTable("regs", 2, ImGuiTableFlags_SizingFixedFit)) {
+        for (size_t i = 0; i < dbgw.regs.size(); i++) {
+            const picocalc_sim_dbg_reg_t &r = dbgw.regs[i];
+            if (r.fp && (i == 0 || !dbgw.regs[i - 1].fp)) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                fp_open = ImGui::TreeNodeEx("Floating point", ImGuiTreeNodeFlags_SpanAllColumns |
+                                                                  ImGuiTreeNodeFlags_NoTreePushOnOpen);
+            }
+            if (r.fp && !fp_open)
+                continue;
+            ImGui::PushID((int)i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(r.name);
+            ImGui::TableNextColumn();
+            if (dbgw.edit_reg == (int)i) {
+                ImGui::SetNextItemWidth(7 * em);
+                if (dbgw.edit_focus) {
+                    ImGui::SetKeyboardFocusHere();
+                    dbgw.edit_focus = false;
+                }
+                if (ImGui::InputText("##edit", &dbgw.edit_text,
+                                     ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    uint32_t v = (uint32_t)strtoul(dbgw.edit_text.c_str(), nullptr, 16);
+                    if (!picocalc_sim_dbg_write_register(dbgw.core, r.id, v))
+                        dbgw.message = "The register could not be written.";
+                    dbgw.edit_reg = -1;
+                    dbgw.stale = true;
+                } else if (ImGui::IsItemDeactivated()) {
+                    dbgw.edit_reg = -1;
+                }
+            } else {
+                bool changed = dbgw.st.halted && i < dbgw.before.size() && dbgw.before[i] != r.value;
+                if (changed)
+                    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%08x", r.value);
+                else
+                    ImGui::Text("%08x", r.value);
+                if (dbgw.st.halted && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
+                    char hex[16];
+                    snprintf(hex, sizeof(hex), "%08x", r.value);
+                    dbgw.edit_text = hex;
+                    dbgw.edit_reg = (int)i;
+                    dbgw.edit_focus = true;
+                }
+                if (r.fp && strcmp(r.name, "fpscr")) {
+                    float f;
+                    memcpy(&f, &r.value, sizeof(f));
+                    ImGui::SetItemTooltip("%g", (double)f);
+                } else if (!strcmp(r.name, "xpsr")) {
+                    ImGui::SetItemTooltip("N=%u Z=%u C=%u V=%u Q=%u, exception %u", r.value >> 31, (r.value >> 30) & 1,
+                                          (r.value >> 29) & 1, (r.value >> 28) & 1, (r.value >> 27) & 1, r.value & 0x1ff);
+                } else {
+                    char sym[96];
+                    if (*picocalc_sim_dbg_symbol(r.value, sym, sizeof(sym)))
+                        ImGui::SetItemTooltip("%s", sym);
+                }
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (dbgw.st.halted)
+        note("Double-click a value to change it.");
+    ImGui::EndChild();
+}
+
+void debugger_memory()
+{
+    float em = ImGui::GetFontSize();
+    ImGui::SetNextItemWidth(16 * em);
+    if (ImGui::InputTextWithHint("##at", "address, register or symbol", &dbgw.mem_goto,
+                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
+        uint32_t addr;
+        if (debugger_address(dbgw.mem_goto, &addr)) {
+            dbgw.mem_at = addr & ~15u;
+            dbgw.message.clear();
+        }
+        dbgw.stale = true;
+    }
+    ImGui::SameLine();
+    note("Click a byte to change it. Registers that a read would change, such as a FIFO's, show as ??.");
+    ImGui::BeginChild("bytes", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    float line = ImGui::GetTextLineHeightWithSpacing();
+    int rows = std::clamp((int)(ImGui::GetContentRegionAvail().y / line), 1, 64);
+    if (rows != dbgw.mem_rows) {
+        dbgw.mem_rows = rows;
+        dbgw.stale = true;
+    }
+    float cw = ImGui::CalcTextSize("0").x;
+    for (int r = 0; r < dbgw.mem_rows; r++) {
+        uint32_t base = dbgw.mem_at + 16u * (uint32_t)r;
+        ImGui::Text("%08x ", base);
+        for (int b = 0; b < 16; b++) {
+            int i = r * 16 + b;
+            ImGui::SameLine(0, b == 8 ? 2 * cw : cw);
+            if (dbgw.mem_ok[i]) {
+                char text[16];
+                snprintf(text, sizeof(text), "%02x##%d", dbgw.mem[i], i);
+                if (ImGui::Selectable(text, false, 0, ImVec2(2 * cw, 0))) {
+                    dbgw.edit_byte = base + (uint32_t)b;
+                    char hex[8];
+                    snprintf(hex, sizeof(hex), "%02x", dbgw.mem[i]);
+                    dbgw.edit_text = hex;
+                    ImGui::OpenPopup("byte");
+                }
+            } else {
+                ImGui::TextDisabled("??");
+            }
+        }
+        ImGui::SameLine(0, 2 * cw);
+        char ascii[17];
+        for (int b = 0; b < 16; b++) {
+            uint8_t c = dbgw.mem[r * 16 + b];
+            ascii[b] = dbgw.mem_ok[r * 16 + b] && c >= 32 && c < 127 ? (char)c : '.';
+        }
+        ascii[16] = 0;
+        ImGui::TextUnformatted(ascii);
+    }
+    if (ImGui::BeginPopup("byte")) {
+        ImGui::Text("%08x", dbgw.edit_byte);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(4 * em);
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetKeyboardFocusHere();
+        if (ImGui::InputText("##byte", &dbgw.edit_text,
+                             ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_EnterReturnsTrue)) {
+            uint8_t v = (uint8_t)strtoul(dbgw.edit_text.c_str(), nullptr, 16);
+            if (!picocalc_sim_dbg_poke(dbgw.core, dbgw.edit_byte, &v, 1))
+                dbgw.message = "The byte could not be written: flash changes only when a UF2 is flashed.";
+            dbgw.stale = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    float wheel = ImGui::GetIO().MouseWheel;
+    if (ImGui::IsWindowHovered() && wheel != 0) {
+        dbgw.mem_at += wheel < 0 ? 64u : (uint32_t)-64;
+        dbgw.stale = true;
+    }
+    ImGui::EndChild();
+}
+
+void debugger_peripherals()
+{
+    float em = ImGui::GetFontSize();
+    const char *names[32];
+    int count = std::min(picocalc_sim_dbg_views(names, 32), 32);
+    ImGui::BeginChild("views", ImVec2(8 * em, 0), ImGuiChildFlags_Borders);
+    for (int i = 0; i < count; i++)
+        if (ImGui::Selectable(names[i], dbgw.view == i)) {
+            dbgw.view = i;
+            dbgw.stale = true;
+        }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("rows", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    if (ImGui::BeginTable("rows", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("Name");
+        ImGui::TableSetupColumn("Value");
+        ImGui::TableSetupColumn("Note", ImGuiTableColumnFlags_WidthStretch);
+        for (auto &r : dbgw.rows) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            if (r.depth == 0) {
+                ImGui::TextColored(ImVec4(0.55f, 0.8f, 1.0f, 1.0f), "%s", r.name);
+            } else {
+                ImGui::Indent(r.depth * em);
+                ImGui::TextUnformatted(r.name);
+                ImGui::Unindent(r.depth * em);
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(r.value);
+            ImGui::TableNextColumn();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", r.note);
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::EndChild();
+}
+
+void debugger_contents()
+{
+    if (dbgw.stale || picocalc_sim_mono_ns() - dbgw.read_ns > 100000000ull)
+        debugger_read();
+    debugger_toolbar();
+    if (!dbgw.st.ready)
+        return;
+    if (ImGui::BeginTabBar("debugger")) {
+        if (ImGui::BeginTabItem("Code")) {
+            debugger_code();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Memory")) {
+            debugger_memory();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Peripherals")) {
+            debugger_peripherals();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+}
+
+// A window that is closed can no longer resume a machine it halted.
+void debugger_closed()
+{
+    picocalc_sim_dbg_detach();
+    dbgw.before.clear();
+    dbgw.stale = true;
+}
+
 
 // The windows of picocalc-sim's own beside the PicoCalc's: OS windows, each with a Dear ImGui context
 // of its own, so that each is as big as it needs to be whatever the LCD's scale, and their tooltips
@@ -2488,6 +2995,7 @@ tool_window tools[] = {
     {"Keyboard", &show_keys, keys_contents, 480, 240, true},
     {"About picocalc-sim", &show_about, about_contents, 420, 240, true},
     {"SD card files", &show_files, files_contents, 640, 460, false, files_closed},
+    {"Debugger", &show_debugger, debugger_contents, 980, 640, false, debugger_closed},
 };
 
 ImGuiContext *main_ctx;

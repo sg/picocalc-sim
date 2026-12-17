@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "picocalc-sim/debugger.h"
 #include "picocalc-sim/frontend.h"
 #include "picocalc-sim/sim.h"
 
@@ -15,6 +16,10 @@
 //   usb copy <file>      (copies a UF2 onto the boot ROM's drive once it is mounted)
 //   flash <file>         (flashes a UF2 as dropping it on the window does)
 //   uart0 send <text>    (sends text to UART0 as a USB-serial adapter on it would; uart1 for UART1)
+//   debug halt|run|detach, debug step|over [core], debug break|clear <address>,
+//   debug write <address> <word>, debug wait [ms], debug dump <file> [<address> <length>]
+//                        (does what the Debugger window does; an address is hex, a register or a
+//                        symbol with an optional +offset)
 // type, usb send and uart0/uart1 send take the rest of the line with C escapes (\n \r \t \e \b \\);
 // key takes chords such as ctrl+c, shift+up, brk or f6.
 
@@ -80,6 +85,75 @@ static void uart_send(int uart, char *s)
     }
 }
 
+// Waits up to ms for the machine to halt.
+static bool wait_halted(unsigned ms)
+{
+    picocalc_sim_dbg_status_t st;
+    for (unsigned waited = 0;; waited += 10) {
+        picocalc_sim_dbg_status(&st);
+        if (st.halted || waited >= ms || picocalc_sim_quit_requested(NULL))
+            return st.halted;
+        picocalc_sim_sleep_ns(10000000ull);
+    }
+}
+
+static void debug_command(int lineno, char *s)
+{
+    char *arg = s;
+    while (*arg && !isspace((unsigned char)*arg))
+        arg++;
+    if (*arg)
+        *arg++ = '\0';
+    while (isspace((unsigned char)*arg))
+        arg++;
+    uint32_t addr = 0;
+    bool ok = true;
+    if (!strcmp(s, "halt")) {
+        picocalc_sim_dbg_halt();
+        ok = wait_halted(5000);
+    } else if (!strcmp(s, "run")) {
+        picocalc_sim_dbg_run();
+    } else if (!strcmp(s, "detach")) {
+        picocalc_sim_dbg_detach();
+    } else if (!strcmp(s, "step")) {
+        ok = picocalc_sim_dbg_step(atoi(arg));
+    } else if (!strcmp(s, "over")) {
+        ok = picocalc_sim_dbg_step_over(atoi(arg)) && wait_halted(5000);
+    } else if (!strcmp(s, "break") || !strcmp(s, "clear")) {
+        ok = picocalc_sim_dbg_address(0, arg, &addr) && picocalc_sim_dbg_breakpoint(addr, s[0] == 'b');
+    } else if (!strcmp(s, "write")) {
+        char *value = arg;
+        while (*value && !isspace((unsigned char)*value))
+            value++;
+        if (*value)
+            *value++ = '\0';
+        uint32_t v = (uint32_t)strtoul(value, NULL, 0);
+        uint8_t bytes[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
+        ok = picocalc_sim_dbg_address(0, arg, &addr) && picocalc_sim_dbg_poke(0, addr, bytes, 4);
+    } else if (!strcmp(s, "wait")) {
+        ok = wait_halted(*arg ? (unsigned)strtoul(arg, NULL, 10) : 5000);
+    } else if (!strcmp(s, "dump")) {
+        char *at = arg;
+        while (*at && !isspace((unsigned char)*at))
+            at++;
+        if (*at)
+            *at++ = '\0';
+        char *len = at;
+        while (*len && !isspace((unsigned char)*len))
+            len++;
+        if (*len)
+            *len++ = '\0';
+        if (*at)
+            ok = picocalc_sim_dbg_address(0, at, &addr);
+        ok = ok && picocalc_sim_dbg_dump(arg, addr, *at ? (size_t)strtoul(len, NULL, 0) : 0);
+    } else {
+        picocalc_sim_log("script line %d: unknown debug command '%s'", lineno, s);
+        return;
+    }
+    if (!ok)
+        picocalc_sim_log("script line %d: debug %s %s failed", lineno, s, arg);
+}
+
 static void *script_thread(void *arg)
 {
     (void)arg;
@@ -140,6 +214,8 @@ static void *script_thread(void *arg)
                 picocalc_sim_log("script line %d: %s", lineno, err);
         } else if ((!strcmp(cmd, "uart0") || !strcmp(cmd, "uart1")) && !strncmp(rest, "send ", 5)) {
             uart_send(cmd[4] - '0', rest + 5);
+        } else if (!strcmp(cmd, "debug")) {
+            debug_command(lineno, rest);
         } else if (!strcmp(cmd, "quit")) {
             fclose(f);
             picocalc_sim_request_quit(*rest ? atoi(rest) : 0);

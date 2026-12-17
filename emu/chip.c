@@ -367,16 +367,16 @@ static void ahb_reg_write(chip_t *m, uint32_t addr, uint32_t v, bool *ok)
     *ok = false;
 }
 
-static uint32_t periph_read(chip_t *m, uint32_t addr, bool *ok)
+static uint32_t periph_read(chip_t *m, uint32_t addr, bool peek, bool *ok)
 {
     if (m->rp2040)
-        return rp2040_periph_read(m, addr & ~0x3003u, false, ok);
+        return rp2040_periph_read(m, addr & ~0x3003u, peek, ok);
     if (addr >= 0x40130000u && addr < 0x40140000u)
         return otp_data_read(m, addr);
     uint32_t a = addr & ~0x3003u;
     if ((addr >> 28) == 4)
-        return apb_reg_read(m, a, false);
-    return ahb_reg_read(m, a, false, ok);
+        return apb_reg_read(m, a, peek);
+    return ahb_reg_read(m, a, peek, ok);
 }
 
 static void periph_write(chip_t *m, uint32_t addr, uint32_t v, bool *ok)
@@ -445,7 +445,8 @@ static uint32_t *unstriped(chip_t *m, uint32_t addr)
     return (uint32_t *)(m->sram + ((word * 4 + bank) << 2));
 }
 
-static uint32_t mem_read(chip_t *m, cpu_t *c, uint32_t addr, int size, bool *ok)
+// With peek set, peripheral registers read as they are without the read changing them.
+static uint32_t mem_read(chip_t *m, cpu_t *c, uint32_t addr, int size, bool peek, bool *ok)
 {
     switch (addr >> 28) {
     case 0x0:
@@ -454,7 +455,7 @@ static uint32_t mem_read(chip_t *m, cpu_t *c, uint32_t addr, int size, bool *ok)
         break;
     case 0x1: {
         if (m->rp2040)
-            return rp2040_xip_read(m, c, addr, size, ok);
+            return rp2040_xip_read(m, c, addr, size, peek, ok);
         if (addr >= XIP_SRAM_BASE && addr < XIP_NOCACHE_BASE) {
             uint32_t o = addr & 0x3fff;
             return size == 4 ? rd32le(m->xip_sram + o) : size == 2 ? rd16le(m->xip_sram + o) : m->xip_sram[o];
@@ -488,7 +489,7 @@ static uint32_t mem_read(chip_t *m, cpu_t *c, uint32_t addr, int size, bool *ok)
         }
         if (c)
             c->cyc += 2;
-        return extract(periph_read(m, addr, ok), addr, size);
+        return extract(periph_read(m, addr, peek, ok), addr, size);
     case 0x5:
         if ((addr & 0xfff00000u) == USB_DPRAM_BASE && (addr & 0xfffff) < USB_DPRAM_SIZE) {
             uint32_t o = addr & 0xfff;
@@ -496,7 +497,7 @@ static uint32_t mem_read(chip_t *m, cpu_t *c, uint32_t addr, int size, bool *ok)
         }
         if (c)
             c->cyc += 1;
-        return extract(periph_read(m, addr, ok), addr, size);
+        return extract(periph_read(m, addr, peek, ok), addr, size);
     case 0xd:
         if (c)
             return extract(sio_read(c, addr & 0x3ffff, ok), addr, size);
@@ -683,7 +684,7 @@ static __attribute__((noinline)) uint32_t bus_read_decode(cpu_t *c, uint32_t add
         return 0;
     }
     bool ok = true;
-    uint32_t v = mem_read(m, c, addr, size, &ok);
+    uint32_t v = mem_read(m, c, addr, size, false, &ok);
     if (!ok)
         bus_error(c, addr, false);
     return v;
@@ -724,7 +725,7 @@ uint16_t bus_fetch16_slow(cpu_t *c, uint32_t addr)
     chip_t *m = c->m;
     bool ok = true;
     if ((addr >> 28) == 1 || (addr >> 28) == 2) {
-        uint32_t v = mem_read(m, c, addr, 2, &ok);
+        uint32_t v = mem_read(m, c, addr, 2, false, &ok);
         if (ok)
             return (uint16_t)v;
     }
@@ -744,7 +745,7 @@ uint32_t sys_read(chip_t *m, uint32_t addr, int size, bool *ok)
     bool k = true;
     m->access_core = NULL;
     m->access_seccfg = 3;
-    uint32_t v = mem_read(m, NULL, addr, size, &k);
+    uint32_t v = mem_read(m, NULL, addr, size, false, &k);
     if (ok)
         *ok = k;
     return v;
@@ -769,8 +770,45 @@ uint32_t probe_read(cpu_t *c, uint32_t addr, int size, bool *ok)
     bool k = true;
     m->access_core = NULL;
     m->access_seccfg = 3;
-    uint32_t v = mem_read(m, c, addr, size, &k);
+    uint32_t v = mem_read(m, c, addr, size, false, &k);
     c->cyc = cyc;
+    *ok = k;
+    return v;
+}
+
+// Whether reading addr changes the chip, as popping a FIFO, claiming a lock or clearing a flag does.
+static bool read_changes_state(chip_t *m, uint32_t addr)
+{
+    switch (addr >> 28) {
+    case 0x4:
+        return !m->rp2040 && (addr & ~0x3003u) - 0x400e080cu < 0x20;
+    case 0xd: {
+        uint32_t off = addr & 0xffc, lane = (off - 0x080) & 0x3f;
+        if (off == 0x058 || (off >= 0x100 && off < 0x180) || (m->rp2040 && off == 0x070))
+            return true;
+        return off >= 0x080 && off < 0x100 && lane >= 0x14 && lane < 0x20;
+    }
+    case 0xe:
+        return (addr & ~0x20003u) == 0xe000e010u;
+    default:
+        return false;
+    }
+}
+
+uint32_t peek_read(cpu_t *c, uint32_t addr, int size, bool *ok)
+{
+    chip_t *m = c->m;
+    if (read_changes_state(m, addr)) {
+        *ok = false;
+        return 0;
+    }
+    // The core's own SIO and PPB have no reads left that change them.
+    if ((addr >> 28) >= 0xd)
+        return probe_read(c, addr, size, ok);
+    bool k = true;
+    m->access_core = NULL;
+    m->access_seccfg = 3;
+    uint32_t v = mem_read(m, NULL, addr, size, true, &k);
     *ok = k;
     return v;
 }
@@ -797,7 +835,7 @@ uint32_t dma_bus_read(chip_t *m, uint32_t addr, int size, uint32_t seccfg, bool 
         m->access_core = NULL;
         m->access_seccfg = seccfg;
     }
-    return mem_read(m, NULL, addr, size, ok);
+    return mem_read(m, NULL, addr, size, false, ok);
 }
 
 void dma_bus_write(chip_t *m, uint32_t addr, uint32_t v, int size, uint32_t seccfg, bool *ok)

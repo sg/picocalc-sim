@@ -16,9 +16,10 @@ bool elf_file(const char *path);
 // gives, or the RP2040's for an image without one.
 bool elf_load(const char *path, uf2_file_t *out, char *err, size_t errlen);
 
+// The function and data symbols, the latter for a debugger to find variables by.
 typedef struct elf_symbols {
     struct elf_symbol *syms;
-    size_t count;
+    size_t count, functions;
     char *names;
 } elf_symbols_t;
 
@@ -27,3 +28,6 @@ bool elf_symbols_load(const char *path, elf_symbols_t *out);
 void elf_symbols_free(elf_symbols_t *s);
 // " (name+0x12)" for an address inside one of the functions, otherwise "".
 const char *elf_symbol_note(const elf_symbols_t *s, uint32_t addr, char *buf, size_t len);
+// The function or variable addr is in, with addr's offset into it; NULL if none.
+const char *elf_symbol_at(const elf_symbols_t *s, uint32_t addr, uint32_t *offset);
+bool elf_symbol_find(const elf_symbols_t *s, const char *name, uint32_t *addr, uint32_t *size, bool *func);

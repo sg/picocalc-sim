@@ -330,7 +330,7 @@ static void wrote_image(const char *path)
 {
     elf_symbols_free(&symbols);
     if (elf_symbols_load(path, &symbols))
-        picocalc_sim_log("%zu function names from %s", symbols.count, path);
+        picocalc_sim_log("%zu function names from %s", symbols.functions, path);
 }
 
 static bool program_uf2_locked(const char *path, char *err, size_t errlen)
@@ -494,7 +494,10 @@ static void fire_events(void)
     }
 }
 
-// The machine halts as a whole: a sleeping core wakes, as entering Debug state ends a sleep.
+static void drop_breakpoints(unsigned owner);
+
+// The machine halts as a whole: a sleeping core wakes, as entering Debug state ends a sleep. A step
+// over's breakpoint has done its work once anything halts the machine.
 static void debug_halt_all(int signal, int core)
 {
     for (int i = 0; i < 2; i++) {
@@ -504,6 +507,7 @@ static void debug_halt_all(int signal, int core)
     }
     dbg.stop_core = core;
     atomic_store(&dbg.halted, signal);
+    drop_breakpoints(1u << DEBUG_STEP_OVER);
 }
 
 // Halts the machine once a core has stopped at a breakpoint or BKPT, or the debugger has asked it
@@ -973,17 +977,44 @@ bool debug_target(debug_target_t *t)
     return ok;
 }
 
-void debug_attach(bool on)
+// Takes away the owner's claim on each breakpoint, and the breakpoints no one else set.
+static void drop_breakpoints(unsigned owner)
+{
+    for (int i = 0; i < dbg.nbp;) {
+        dbg.bp_owners[i] &= (uint8_t)~owner;
+        if (dbg.bp_owners[i]) {
+            i++;
+        } else {
+            dbg.nbp--;
+            dbg.bp[i] = dbg.bp[dbg.nbp];
+            dbg.bp_owners[i] = dbg.bp_owners[dbg.nbp];
+        }
+    }
+}
+
+void debug_attach(int client, bool on)
 {
     picocalc_sim_machine_lock();
-    atomic_store(&dbg.attached, on);
+    unsigned bit = 1u << client;
+    dbg.clients = on ? dbg.clients | bit : dbg.clients & ~bit;
+    atomic_store(&dbg.attached, dbg.clients != 0);
+    bool last = !dbg.clients;
     if (!on) {
-        dbg.nbp = 0;
-        atomic_store(&dbg.halt_req, false);
+        drop_breakpoints(client == DEBUG_WINDOW ? bit | 1u << DEBUG_STEP_OVER : bit);
+        if (last)
+            atomic_store(&dbg.halt_req, false);
     }
     picocalc_sim_machine_unlock();
-    if (!on)
+    if (!on && last)
         debug_resume();
+}
+
+bool debug_attached(int client)
+{
+    picocalc_sim_machine_lock();
+    bool on = (dbg.clients >> client) & 1;
+    picocalc_sim_machine_unlock();
+    return on;
 }
 
 void debug_request_halt(void)
@@ -1145,9 +1176,10 @@ void debug_flash_done(void)
     picocalc_sim_machine_unlock();
 }
 
-bool debug_breakpoint(uint32_t addr, bool set)
+bool debug_breakpoint(int client, uint32_t addr, bool set)
 {
     addr &= ~1u;
+    uint8_t bit = (uint8_t)(1u << client);
     picocalc_sim_machine_lock();
     int i = 0;
     while (i < dbg.nbp && dbg.bp[i] != addr)
@@ -1155,13 +1187,33 @@ bool debug_breakpoint(uint32_t addr, bool set)
     bool ok = true;
     if (set && i == dbg.nbp) {
         ok = dbg.nbp < DEBUG_MAX_BREAKPOINTS;
-        if (ok)
-            dbg.bp[dbg.nbp++] = addr;
-    } else if (!set && i < dbg.nbp) {
-        dbg.bp[i] = dbg.bp[--dbg.nbp];
+        if (ok) {
+            dbg.bp[dbg.nbp] = addr;
+            dbg.bp_owners[dbg.nbp++] = bit;
+        }
+    } else if (set) {
+        dbg.bp_owners[i] |= bit;
+    } else if (i < dbg.nbp && (dbg.bp_owners[i] &= (uint8_t)~bit) == 0) {
+        dbg.nbp--;
+        dbg.bp[i] = dbg.bp[dbg.nbp];
+        dbg.bp_owners[i] = dbg.bp_owners[dbg.nbp];
     }
     picocalc_sim_machine_unlock();
     return ok;
+}
+
+int debug_breakpoints(int client, uint32_t *addrs, int max)
+{
+    picocalc_sim_machine_lock();
+    int n = 0;
+    for (int i = 0; i < dbg.nbp; i++)
+        if ((dbg.bp_owners[i] >> client) & 1) {
+            if (n < max)
+                addrs[n] = dbg.bp[i];
+            n++;
+        }
+    picocalc_sim_machine_unlock();
+    return n;
 }
 
 bool debug_reset(bool halt)
@@ -1194,6 +1246,16 @@ const char *debug_core_state(int core, char *buf, size_t len)
     }
     picocalc_sim_machine_unlock();
     return buf;
+}
+
+chip_t *debug_chip(void)
+{
+    return chip_ready ? &chip : NULL;
+}
+
+const elf_symbols_t *debug_symbols(void)
+{
+    return &symbols;
 }
 
 bool picocalc_sim_debugger_halted(void)

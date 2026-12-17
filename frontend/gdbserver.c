@@ -400,7 +400,7 @@ static void detach(const char *why)
 {
     if (!srv.attached)
         return;
-    debug_attach(false);
+    debug_attach(DEBUG_GDB, false);
     srv.attached = srv.running = false;
     picocalc_sim_log("gdb: %s %s", srv.client, why);
 }
@@ -508,7 +508,7 @@ static void packet(char *body, size_t len)
         if (body[1] == '0' || body[1] == '1') {
             p = body + 3;
             uint32_t addr = parse_hex(&p);
-            reply(debug_breakpoint(addr, body[0] == 'Z') ? "OK" : "E01");
+            reply(debug_breakpoint(DEBUG_GDB, addr, body[0] == 'Z') ? "OK" : "E01");
         } else {
             reply("");
         }
@@ -609,7 +609,7 @@ static void take_client(void)
     srv.in_len = 0;
     srv.thread = 1;
     snprintf(srv.client, sizeof(srv.client), "%s", who);
-    debug_attach(true);
+    debug_attach(DEBUG_GDB, true);
     picocalc_sim_log("gdb: %s connected", who);
 }
 

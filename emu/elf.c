@@ -6,11 +6,13 @@
 
 #define PT_LOAD 1
 #define SHT_SYMTAB 2
+#define STT_OBJECT 1
 #define STT_FUNC 2
 #define EM_RISCV 243
 
 struct elf_symbol {
     uint32_t addr, size, name;
+    bool func;
 };
 
 static bool read_at(FILE *f, uint32_t off, void *buf, size_t len)
@@ -197,16 +199,21 @@ bool elf_symbols_load(const char *path, elf_symbols_t *out)
         for (uint32_t e = 0; out->syms && e + 16 <= size; e += 16) {
             const uint8_t *s = table + e;
             uint32_t name = rd32le(s), value = rd32le(s + 4), sz = rd32le(s + 8);
-            if ((s[12] & 0xf) != STT_FUNC || !sz || name >= strsize || !rd16le(s + 14))
+            unsigned type = s[12] & 0xf;
+            if ((type != STT_FUNC && type != STT_OBJECT) || !sz || name >= strsize || !rd16le(s + 14))
                 continue;
             // Thumb functions have bit 0 set in their address.
-            out->syms[out->count++] = (struct elf_symbol){value & ~1u, sz, name};
+            if (type == STT_FUNC) {
+                value &= ~1u;
+                out->functions++;
+            }
+            out->syms[out->count++] = (struct elf_symbol){value, sz, name, type == STT_FUNC};
         }
         free(table);
         break;
     }
     fclose(f);
-    if (!out->count) {
+    if (!out->functions) {
         elf_symbols_free(out);
         return false;
     }
@@ -221,12 +228,11 @@ void elf_symbols_free(elf_symbols_t *s)
     memset(s, 0, sizeof(*s));
 }
 
-const char *elf_symbol_note(const elf_symbols_t *s, uint32_t addr, char *buf, size_t len)
+// The symbol addr is in, of the kind asked for; NULL if none.
+static const struct elf_symbol *containing(const elf_symbols_t *s, uint32_t addr, bool functions_only)
 {
-    buf[0] = 0;
     if (!s || !s->count)
-        return buf;
-    addr &= ~1u;
+        return NULL;
     size_t lo = 0, hi = s->count;
     while (lo < hi) {
         size_t mid = (lo + hi) / 2;
@@ -238,13 +244,43 @@ const char *elf_symbol_note(const elf_symbols_t *s, uint32_t addr, char *buf, si
     // Aliases share an address with differing sizes, so a few before the nearest are looked at too.
     for (size_t i = lo; i-- > 0 && lo - i <= 8;) {
         const struct elf_symbol *e = &s->syms[i];
-        if (addr - e->addr < e->size) {
-            if (addr == e->addr)
-                snprintf(buf, len, " (%s)", s->names + e->name);
-            else
-                snprintf(buf, len, " (%s+0x%x)", s->names + e->name, addr - e->addr);
-            break;
+        if (addr - e->addr < e->size && (e->func || !functions_only))
+            return e;
+    }
+    return NULL;
+}
+
+const char *elf_symbol_note(const elf_symbols_t *s, uint32_t addr, char *buf, size_t len)
+{
+    buf[0] = 0;
+    addr &= ~1u;
+    const struct elf_symbol *e = containing(s, addr, true);
+    if (e && addr == e->addr)
+        snprintf(buf, len, " (%s)", s->names + e->name);
+    else if (e)
+        snprintf(buf, len, " (%s+0x%x)", s->names + e->name, addr - e->addr);
+    return buf;
+}
+
+const char *elf_symbol_at(const elf_symbols_t *s, uint32_t addr, uint32_t *offset)
+{
+    const struct elf_symbol *e = containing(s, addr, false);
+    if (!e)
+        return NULL;
+    *offset = addr - e->addr;
+    return s->names + e->name;
+}
+
+bool elf_symbol_find(const elf_symbols_t *s, const char *name, uint32_t *addr, uint32_t *size, bool *func)
+{
+    for (size_t i = 0; s && i < s->count; i++) {
+        const struct elf_symbol *e = &s->syms[i];
+        if (!strcmp(s->names + e->name, name)) {
+            *addr = e->addr;
+            *size = e->size;
+            *func = e->func;
+            return true;
         }
     }
-    return buf;
+    return false;
 }

@@ -59,6 +59,7 @@ add_library(picocalc_sim_objs OBJECT
     emu/cpu.c
     emu/cyw43.c
     emu/dcp.c
+    emu/debugview.c
     emu/devices.c
     emu/disasm.c
     emu/dma.c

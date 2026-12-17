@@ -924,10 +924,14 @@ static void aliased_write(chip_t *m, uint32_t addr, uint32_t v)
         ssi_write(m, off, v);
 }
 
-uint32_t rp2040_xip_read(chip_t *m, cpu_t *c, uint32_t addr, int size, bool *ok)
+uint32_t rp2040_xip_read(chip_t *m, cpu_t *c, uint32_t addr, int size, bool peek, bool *ok)
 {
     unsigned alias = addr >> 24;
     if (alias >= 0x10 && alias <= 0x13) {
+        if (!m->rp.ssi.xip_ok && peek) {
+            *ok = false;
+            return 0;
+        }
         if (!m->rp.ssi.xip_ok) {
             if (m->trace)
                 emu_log("XIP read at %08x with the flash interface not set up for it", addr);
@@ -947,7 +951,7 @@ uint32_t rp2040_xip_read(chip_t *m, cpu_t *c, uint32_t addr, int size, bool *ok)
     if (alias == 0x14 || alias == 0x18) {
         if (c)
             c->cyc += 2;
-        return sub_word(aliased_read(m, addr & ~0x3003u, false), addr, size);
+        return sub_word(aliased_read(m, addr & ~0x3003u, peek), addr, size);
     }
     *ok = false;
     return 0;

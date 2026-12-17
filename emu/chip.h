@@ -383,19 +383,22 @@ enum { CLK_GPOUT0, CLK_GPOUT1, CLK_GPOUT2, CLK_GPOUT3, CLK_REF, CLK_SYS, CLK_PER
 
 #define DEBUG_MAX_BREAKPOINTS 64
 
-// What a debugger connected to the GDB server has asked of the machine. It outlives the chip, as the
-// debugger's connection outlives a restart.
+// What the debuggers, on the GDB server and in the Debugger window, have asked of the machine. It
+// outlives the chip, as a debugger's connection outlives a restart.
 typedef struct debug {
     // While set, BKPT halts the core rather than raising a HardFault, as DHCSR.C_DEBUGEN makes it.
     atomic_bool attached;
+    // The debuggers attached, a bit for each.
+    unsigned clients;
     atomic_bool halt_req;
     atomic_bool halt_after_reset; // vector catch, for the next reset only
     // Nonzero while the machine is halted: the signal the stop is reported to the debugger with.
     atomic_int halted;
     int stop_core;
-    // Changed only while the machine is halted.
+    // Changed only with the machine's lock held. Each breakpoint has a bit for each debugger that set it.
     int nbp;
     uint32_t bp[DEBUG_MAX_BREAKPOINTS];
+    uint8_t bp_owners[DEBUG_MAX_BREAKPOINTS];
 } debug_t;
 
 struct chip {
@@ -605,6 +608,9 @@ uint16_t bus_fetch16_slow(cpu_t *c, uint32_t addr);
 uint32_t sys_read(chip_t *m, uint32_t addr, int size, bool *ok);
 void sys_write(chip_t *m, uint32_t addr, uint32_t v, int size, bool *ok);
 uint32_t probe_read(cpu_t *c, uint32_t addr, int size, bool *ok);
+// A probe read for a debugger's view of memory: a read that would change the chip, such as popping
+// a FIFO or claiming a lock, fails rather than happen, and peripheral registers are read as they are.
+uint32_t peek_read(cpu_t *c, uint32_t addr, int size, bool *ok);
 void probe_write(cpu_t *c, uint32_t addr, uint32_t v, int size, bool *ok);
 uint32_t xip_access(chip_t *m, uint32_t addr);
 
@@ -816,7 +822,7 @@ void rp2040_reset(chip_t *m, bool power_on);
 void rp2040_update_clocks(chip_t *m);
 uint32_t rp2040_periph_read(chip_t *m, uint32_t addr, bool peek, bool *ok);
 void rp2040_periph_write(chip_t *m, uint32_t addr, uint32_t v, bool *ok);
-uint32_t rp2040_xip_read(chip_t *m, cpu_t *c, uint32_t addr, int size, bool *ok);
+uint32_t rp2040_xip_read(chip_t *m, cpu_t *c, uint32_t addr, int size, bool peek, bool *ok);
 void rp2040_xip_write(chip_t *m, uint32_t addr, uint32_t v, int size, bool *ok);
 uint8_t *rp2040_xip_translate(chip_t *m, uint32_t addr);
 uint32_t rp2040_dreq_in(uint32_t treq);
