@@ -1,0 +1,1038 @@
+v6m	0	0000	movs	r0, r0
+v6m	80	0040	lsls	r0, r0, #1
+v6m	1000	0800	lsrs	r0, r0, #32
+v6m	2000	1000	asrs	r0, r0, #32
+v6m	3000	1800	adds	r0, r0, r0
+v6m	3400	1a00	subs	r0, r0, r0
+v6m	3800	1c00	adds	r0, r0, #0
+v6m	3c00	1e00	subs	r0, r0, #0
+v6m	4000	2000	movs	r0, #0
+v6m	4042	2021	movs	r0, #33	@ 0x21
+v6m	5000	2800	cmp	r0, #0
+v6m	5042	2821	cmp	r0, #33	@ 0x21
+v6m	6000	3000	adds	r0, #0
+v6m	6042	3021	adds	r0, #33	@ 0x21
+v6m	7000	3800	subs	r0, #0
+v6m	7042	3821	subs	r0, #33	@ 0x21
+v6m	8000	4000	ands	r0, r0
+v6m	8080	4040	eors	r0, r0
+v6m	8100	4080	lsls	r0, r0
+v6m	8180	40c0	lsrs	r0, r0
+v6m	8200	4100	asrs	r0, r0
+v6m	8280	4140	adcs	r0, r0
+v6m	8300	4180	sbcs	r0, r0
+v6m	8380	41c0	rors	r0, r0
+v6m	8400	4200	tst	r0, r0
+v6m	8480	4240	negs	r0, r0
+v6m	8500	4280	cmp	r0, r0
+v6m	8580	42c0	cmn	r0, r0
+v6m	8600	4300	orrs	r0, r0
+v6m	8680	4340	muls	r0, r0
+v6m	8700	4380	bics	r0, r0
+v6m	8780	43c0	mvns	r0, r0
+v6m	8800	4400	add	r0, r0
+v6m	8c00	4600	mov	r0, r0
+v6m	8d80	46c0	nop	@ (mov r8, r8)
+v6m	8e00	4700	bx	r0
+v6m	8f00	4780	blx	r0
+v6m	8f02	4781	@ <UNDEFINED> instruction: 0x4781
+v6m	9000	4800	ldr	r0, [pc, #0]	@ (0x9004)
+v6m	a000	5000	str	r0, [r0, r0]
+v6m	a400	5200	strh	r0, [r0, r0]
+v6m	a800	5400	strb	r0, [r0, r0]
+v6m	ac00	5600	ldrsb	r0, [r0, r0]
+v6m	b000	5800	ldr	r0, [r0, r0]
+v6m	b400	5a00	ldrh	r0, [r0, r0]
+v6m	b800	5c00	ldrb	r0, [r0, r0]
+v6m	bc00	5e00	ldrsh	r0, [r0, r0]
+v6m	c000	6000	str	r0, [r0, #0]
+v6m	c480	6240	str	r0, [r0, #36]	@ 0x24
+v6m	d000	6800	ldr	r0, [r0, #0]
+v6m	d480	6a40	ldr	r0, [r0, #36]	@ 0x24
+v6m	e000	7000	strb	r0, [r0, #0]
+v6m	f000	7800	ldrb	r0, [r0, #0]
+v6m	10000	8000	strh	r0, [r0, #0]
+v6m	10880	8440	strh	r0, [r0, #34]	@ 0x22
+v6m	11000	8800	ldrh	r0, [r0, #0]
+v6m	11880	8c40	ldrh	r0, [r0, #34]	@ 0x22
+v6m	14000	a000	add	r0, pc, #0	@ (adr r0, 0x14004)
+v6m	15000	a800	add	r0, sp, #0
+v6m	15012	a809	add	r0, sp, #36	@ 0x24
+v6m	16000	b000	add	sp, #0
+v6m	16012	b009	add	sp, #36	@ 0x24
+v6m	16100	b080	sub	sp, #0
+v6m	16112	b089	sub	sp, #36	@ 0x24
+v6m	16400	b200	sxth	r0, r0
+v6m	16480	b240	sxtb	r0, r0
+v6m	16500	b280	uxth	r0, r0
+v6m	16580	b2c0	uxtb	r0, r0
+v6m	16800	b400	push	{}
+v6m	16c00	b600	@ <UNDEFINED> instruction: 0xb600
+v6m	16cc0	b660	cpsie	
+v6m	16cc2	b661	cpsie	f
+v6m	16cc4	b662	cpsie	i
+v6m	16cc6	b663	cpsie	if
+v6m	16cc8	b664	cpsie	a
+v6m	16cca	b665	cpsie	af
+v6m	16ccc	b666	cpsie	ai
+v6m	16cce	b667	cpsie	aif
+v6m	16ce0	b670	cpsid	
+v6m	16ce2	b671	cpsid	f
+v6m	16ce4	b672	cpsid	i
+v6m	16ce6	b673	cpsid	if
+v6m	16ce8	b674	cpsid	a
+v6m	16cea	b675	cpsid	af
+v6m	16cec	b676	cpsid	ai
+v6m	16cee	b677	cpsid	aif
+v6m	17000	b800	@ <UNDEFINED> instruction: 0xb800
+v6m	17400	ba00	rev	r0, r0
+v6m	17480	ba40	rev16	r0, r0
+v6m	17580	bac0	revsh	r0, r0
+v6m	17800	bc00	pop	{}
+v6m	17c00	be00	bkpt	0x0000
+v6m	17e00	bf00	nop
+v6m	18008	c004	stmia	r0!, {r2}
+v6m	19000	c800	ldmia	r0!, {}
+v6m	19002	c801	ldmia	r0, {r0}
+v6m	1a000	d000	beq.n	0x1a004
+v6m	1a200	d100	bne.n	0x1a204
+v6m	1a400	d200	bcs.n	0x1a404
+v6m	1a600	d300	bcc.n	0x1a604
+v6m	1a800	d400	bmi.n	0x1a804
+v6m	1aa00	d500	bpl.n	0x1aa04
+v6m	1ac00	d600	bvs.n	0x1ac04
+v6m	1ae00	d700	bvc.n	0x1ae04
+v6m	1b000	d800	bhi.n	0x1b004
+v6m	1b200	d900	bls.n	0x1b204
+v6m	1b400	da00	bge.n	0x1b404
+v6m	1b600	db00	blt.n	0x1b604
+v6m	1b800	dc00	bgt.n	0x1b804
+v6m	1ba00	dd00	ble.n	0x1ba04
+v6m	1bc00	de00	udf	#0
+v6m	1bc42	de21	udf	#33	@ 0x21
+v6m	1be00	df00	svc	0
+v6m	1be42	df21	svc	33	@ 0x21
+v6m	1c000	e000	b.n	0x1c004
+v6m	c	e81a 1a71	@ <UNDEFINED> instruction: 0xe81a1a71
+v6m	64	e9b8 2520	@ <UNDEFINED> instruction: 0xe9b82520
+v6m	70	eaa0 364d	@ <UNDEFINED> instruction: 0xeaa0364d
+v6m	38	eb2b 22c8	@ <UNDEFINED> instruction: 0xeb2b22c8
+v6m	110	ece0 177f	@ <UNDEFINED> instruction: 0xece0177f
+v6m	290	ed59 6899	@ <UNDEFINED> instruction: 0xed596899
+v6m	c4	ee43 400c	@ <UNDEFINED> instruction: 0xee43400c
+v6m	b0	ef45 bbfb	@ <UNDEFINED> instruction: 0xef45bbfb
+v6m	a8	f0b3 31df	@ <UNDEFINED> instruction: 0xf0b331df
+v6m	60	f191 5015	@ <UNDEFINED> instruction: 0xf1915015
+v6m	114	f27f 15e2	@ <UNDEFINED> instruction: 0xf27f15e2
+v6m	50	f299 fbd6	bl	0x299800
+v6m	574bc	f380 8698	msr	SP_NS, r0
+v6m	630b8	f38b 8789	msr	PSP_NS, r11
+v6m	7f41c	f396 868b	msr	PSPLIM_NS, r6
+v6m	1230c	f39f 8f91	msr	BASEPRI_NS, pc
+v6m	8	f3af 5123	@ <UNDEFINED> instruction: 0xf3af5123
+v6m	22064	f3ea 8110	mrs	r1, PRIMASK
+v6m	24694	f3f2 8301	mrs	r3, IAPSR
+v6m	6448c	f3f4 878b	mrs	r7, PSPLIM_NS
+v6m	c1c5c	f3f5 8893	mrs	r8, FAULTMASK_NS
+v6m	97f90	f3fb 8c02	mrs	r12, EAPSR
+v6m	2c	f4db 03d9	@ <UNDEFINED> instruction: 0xf4db03d9
+v6m	54	f539 27a7	@ <UNDEFINED> instruction: 0xf53927a7
+v6m	0	f63a 74ab	@ <UNDEFINED> instruction: 0xf63a74ab
+v6m	10	f76c 7191	@ <UNDEFINED> instruction: 0xf76c7191
+v6m	2a4	f7f2 a8cc	udf.w	#10444	@ 0x28cc
+v6m	89c	f90b 1e6e	@ <UNDEFINED> instruction: 0xf90b1e6e
+v6m	84	fab9 4706	@ <UNDEFINED> instruction: 0xfab94706
+v6m	4c	fba2 2589	@ <UNDEFINED> instruction: 0xfba22589
+v6m	3b0	fe75 da64	@ <UNDEFINED> instruction: 0xfe75da64
+v6m	20	ffef a751	@ <UNDEFINED> instruction: 0xffefa751
+v8m	0	0000	movs	r0, r0
+v8m	80	0040	lsls	r0, r0, #1
+v8m	1000	0800	lsrs	r0, r0, #32
+v8m	2000	1000	asrs	r0, r0, #32
+v8m	3000	1800	adds	r0, r0, r0
+v8m	3400	1a00	subs	r0, r0, r0
+v8m	3800	1c00	adds	r0, r0, #0
+v8m	3c00	1e00	subs	r0, r0, #0
+v8m	4000	2000	movs	r0, #0
+v8m	4042	2021	movs	r0, #33	@ 0x21
+v8m	5000	2800	cmp	r0, #0
+v8m	5042	2821	cmp	r0, #33	@ 0x21
+v8m	6000	3000	adds	r0, #0
+v8m	6042	3021	adds	r0, #33	@ 0x21
+v8m	7000	3800	subs	r0, #0
+v8m	7042	3821	subs	r0, #33	@ 0x21
+v8m	8000	4000	ands	r0, r0
+v8m	8080	4040	eors	r0, r0
+v8m	8100	4080	lsls	r0, r0
+v8m	8180	40c0	lsrs	r0, r0
+v8m	8200	4100	asrs	r0, r0
+v8m	8280	4140	adcs	r0, r0
+v8m	8300	4180	sbcs	r0, r0
+v8m	8380	41c0	rors	r0, r0
+v8m	8400	4200	tst	r0, r0
+v8m	8480	4240	negs	r0, r0
+v8m	8500	4280	cmp	r0, r0
+v8m	8580	42c0	cmn	r0, r0
+v8m	8600	4300	orrs	r0, r0
+v8m	8680	4340	muls	r0, r0
+v8m	8700	4380	bics	r0, r0
+v8m	8780	43c0	mvns	r0, r0
+v8m	8800	4400	add	r0, r0
+v8m	8c00	4600	mov	r0, r0
+v8m	8d80	46c0	nop	@ (mov r8, r8)
+v8m	8e00	4700	bx	r0
+v8m	8e08	4704	bxns	r0
+v8m	8f00	4780	blx	r0
+v8m	8f02	4781	@ <UNDEFINED> instruction: 0x4781
+v8m	8f08	4784	blxns	r0
+v8m	9000	4800	ldr	r0, [pc, #0]	@ (0x9004)
+v8m	a000	5000	str	r0, [r0, r0]
+v8m	a400	5200	strh	r0, [r0, r0]
+v8m	a800	5400	strb	r0, [r0, r0]
+v8m	ac00	5600	ldrsb	r0, [r0, r0]
+v8m	b000	5800	ldr	r0, [r0, r0]
+v8m	b400	5a00	ldrh	r0, [r0, r0]
+v8m	b800	5c00	ldrb	r0, [r0, r0]
+v8m	bc00	5e00	ldrsh	r0, [r0, r0]
+v8m	c000	6000	str	r0, [r0, #0]
+v8m	c480	6240	str	r0, [r0, #36]	@ 0x24
+v8m	d000	6800	ldr	r0, [r0, #0]
+v8m	d480	6a40	ldr	r0, [r0, #36]	@ 0x24
+v8m	e000	7000	strb	r0, [r0, #0]
+v8m	f000	7800	ldrb	r0, [r0, #0]
+v8m	10000	8000	strh	r0, [r0, #0]
+v8m	10880	8440	strh	r0, [r0, #34]	@ 0x22
+v8m	11000	8800	ldrh	r0, [r0, #0]
+v8m	11880	8c40	ldrh	r0, [r0, #34]	@ 0x22
+v8m	14000	a000	add	r0, pc, #0	@ (adr r0, 0x14004)
+v8m	15000	a800	add	r0, sp, #0
+v8m	15012	a809	add	r0, sp, #36	@ 0x24
+v8m	16000	b000	add	sp, #0
+v8m	16012	b009	add	sp, #36	@ 0x24
+v8m	16100	b080	sub	sp, #0
+v8m	16112	b089	sub	sp, #36	@ 0x24
+v8m	16200	b100	cbz	r0, 0x16204
+v8m	16400	b200	sxth	r0, r0
+v8m	16480	b240	sxtb	r0, r0
+v8m	16500	b280	uxth	r0, r0
+v8m	16580	b2c0	uxtb	r0, r0
+v8m	16800	b400	push	{}
+v8m	16c00	b600	@ <UNDEFINED> instruction: 0xb600
+v8m	16cc0	b660	cpsie	
+v8m	16cc2	b661	cpsie	f
+v8m	16cc4	b662	cpsie	i
+v8m	16cc6	b663	cpsie	if
+v8m	16cc8	b664	cpsie	a
+v8m	16cca	b665	cpsie	af
+v8m	16ccc	b666	cpsie	ai
+v8m	16cce	b667	cpsie	aif
+v8m	16ce0	b670	cpsid	
+v8m	16ce2	b671	cpsid	f
+v8m	16ce4	b672	cpsid	i
+v8m	16ce6	b673	cpsid	if
+v8m	16ce8	b674	cpsid	a
+v8m	16cea	b675	cpsid	af
+v8m	16cec	b676	cpsid	ai
+v8m	16cee	b677	cpsid	aif
+v8m	17000	b800	@ <UNDEFINED> instruction: 0xb800
+v8m	17200	b900	cbnz	r0, 0x17204
+v8m	17400	ba00	rev	r0, r0
+v8m	17480	ba40	rev16	r0, r0
+v8m	17580	bac0	revsh	r0, r0
+v8m	17800	bc00	pop	{}
+v8m	17c00	be00	bkpt	0x0000
+v8m	17e00	bf00	nop
+v8m	d8	bf20	wfe
+v8m	d0	bf30	wfi
+v8m	f8	bf40	sev
+v8m	3b12	bf50	sevl
+v8m	192	bfa0	nop	{10}
+v8m	18008	c004	stmia	r0!, {r2}
+v8m	19000	c800	ldmia	r0!, {}
+v8m	19002	c801	ldmia	r0, {r0}
+v8m	1a000	d000	beq.n	0x1a004
+v8m	1a200	d100	bne.n	0x1a204
+v8m	1a400	d200	bcs.n	0x1a404
+v8m	1a600	d300	bcc.n	0x1a604
+v8m	1a800	d400	bmi.n	0x1a804
+v8m	1aa00	d500	bpl.n	0x1aa04
+v8m	1ac00	d600	bvs.n	0x1ac04
+v8m	1ae00	d700	bvc.n	0x1ae04
+v8m	1b000	d800	bhi.n	0x1b004
+v8m	1b200	d900	bls.n	0x1b204
+v8m	1b400	da00	bge.n	0x1b404
+v8m	1b600	db00	blt.n	0x1b604
+v8m	1b800	dc00	bgt.n	0x1b804
+v8m	1ba00	dd00	ble.n	0x1ba04
+v8m	1bc00	de00	udf	#0
+v8m	1bc42	de21	udf	#33	@ 0x21
+v8m	1be00	df00	svc	0
+v8m	1be42	df21	svc	33	@ 0x21
+v8m	1c000	e000	b.n	0x1c004
+v8m	c	e81a 1a71	@ <UNDEFINED> instruction: 0xe81a1a71
+v8m	494c	e841 6708	strex	r7, r6, [r1, #32]
+v8m	da	e845 f200	tt	r2, r5
+v8m	406	e845 f480	tta	r4, r5
+v8m	430	e845 f4c0	ttat	r4, r5
+v8m	c0cf0	e84d d100	strex	r1, sp, [sp]
+v8m	12c	e84d ff73	strex	pc, pc, [sp, #460]	@ 0x1cc
+v8m	1ecc	e850 6f8d	ldrex	r6, [r0, #564]	@ 0x234
+v8m	8c688	e858 4f07	ldrex	r4, [r8, #28]
+v8m	25678	e863 9708	strd	r9, r7, [r3], #-32
+v8m	cd8	e86e 7d2c	strd	r7, sp, [lr], #-176	@ 0xb0
+v8m	15dc	e86f 1eaa	strd	r1, lr, [pc], #-680	@ 0x1338	@ 0x2a8
+v8m	8b4	e872 044d	ldrd	r0, r4, [r2], #-308	@ 0x134
+v8m	4754	e878 b108	ldrd	r11, r1, [r8], #-32
+v8m	a9c	e87f 2567	ldrd	r2, r5, [pc], #-412	@ 0x904	@ 0x19c
+v8m	524	e88d df71	stmia.w	sp, {r0, r4, r5, r6, r8, r9, r10, r11, r12, lr, pc}
+v8m	f84	e899 ad95	ldmia.w	r9, {r0, r2, r4, r7, r8, r10, r11, sp, pc}
+v8m	e4	e8ac 32ee	stmia.w	r12!, {r1, r2, r3, r5, r6, r7, r9, r12, sp}
+v8m	b00	e8b6 aac7	ldmia.w	r6!, {r0, r1, r2, r6, r7, r9, r11, sp, pc}
+v8m	46f64	e8c1 2f57	strexh	r7, r2, [r1]
+v8m	7c04	e8c7 4fe5	stlex	r5, r4, [r7]
+v8m	2c02c	e8c9 0fcb	stlexb	r11, r0, [r9]
+v8m	2a758	e8cc 5fdf	stlexh	pc, r5, [r12]
+v8m	52688	e8cf 3faf	stl	r3, [pc]
+v8m	49a78	e8d9 1f9f	ldah	r1, [r9]
+v8m	7d30	e8ea dc08	strd	sp, r12, [r10], #32
+v8m	44	e8ed 938c	strd	r9, r3, [sp], #560	@ 0x230
+v8m	6a5c	e8ef ac36	strd	r10, r12, [pc], #216	@ 0x6b38	@ 0xd8
+v8m	e08	e8f8 3766	ldrd	r3, r7, [r8], #408	@ 0x198
+v8m	3f14	e8fd 2d05	ldrd	r2, sp, [sp], #20
+v8m	5858	e8ff 7191	ldrd	r7, r1, [pc], #580	@ 0x5aa0	@ 0x244
+v8m	b8c	e90e ad40	stmdb	lr, {r6, r8, r10, r11, sp, pc}
+v8m	1110	e914 e56c	ldmdb	r4, {r2, r3, r5, r6, r8, r10, sp, lr, pc}
+v8m	188	e922 0ed1	stmdb	r2!, {r0, r4, r6, r7, r9, r10, r11}
+v8m	6e4	e93c 3153	ldmdb	r12!, {r0, r1, r4, r6, r8, r12, sp}
+v8m	1d8	e942 dc6b	strd	sp, r12, [r2, #-428]	@ 0x1ac
+v8m	101a8	e946 2001	strd	r2, r0, [r6, #-4]
+v8m	11c0	e94f 93b9	strd	r9, r3, [pc, #-740]	@ 0xee0	@ 0x2e4
+v8m	79c	e958 1108	ldrd	r1, r1, [r8, #-32]
+v8m	388	e95b d3e8	ldrd	sp, r3, [r11, #-928]	@ 0x3a0
+v8m	38bc	e95f a615	ldrd	r10, r6, [pc, #-84]	@ 0x386c	@ 0x54
+v8m	a110	e967 bb07	strd	r11, r11, [r7, #-28]!
+v8m	324	e96a f94d	strd	pc, r9, [r10, #-308]!	@ 0x134
+v8m	72d4	e96f b6fc	strd	r11, r6, [pc, #-1008]!	@ 0x6ee8	@ 0x3f0
+v8m	679c	e972 0503	ldrd	r0, r5, [r2, #-12]!
+v8m	28	e972 494f	ldrd	r4, r9, [r2, #-316]!	@ 0x13c
+v8m	323c	e97f 75f8	ldrd	r7, r5, [pc, #-992]!	@ 0x2e60	@ 0x3e0
+v8m	7e00	e97f e97f	sg
+v8m	64	e9b8 2520	@ <UNDEFINED> instruction: 0xe9b82520
+v8m	18208	e9c1 e103	strd	lr, r1, [r1, #12]
+v8m	6608	e9c2 fd00	strd	pc, sp, [r2]
+v8m	7a4	e9cc 8eb0	strd	r8, lr, [r12, #704]	@ 0x2c0
+v8m	28ec	e9cf c7e1	strd	r12, r7, [pc, #900]	@ 0x2c74	@ 0x384
+v8m	1004	e9d1 9583	ldrd	r9, r5, [r1, #524]	@ 0x20c
+v8m	6394	e9da 0007	ldrd	r0, r0, [r10, #28]
+v8m	d8f8	e9df 4bbc	ldrd	r4, r11, [pc, #752]	@ 0xdbec	@ 0x2f0
+v8m	8c90	e9e1 7a07	strd	r7, r10, [r1, #28]!
+v8m	fc	e9e7 0baa	strd	r0, r11, [r7, #680]!	@ 0x2a8
+v8m	6d24	e9ef 2bdc	strd	r2, r11, [pc, #880]!	@ 0x7098	@ 0x370
+v8m	7cc	e9f0 f8ba	ldrd	pc, r8, [r0, #744]!	@ 0x2e8
+v8m	21ea0	e9f5 6100	ldrd	r6, r1, [r5]
+v8m	643c	e9fc dd06	ldrd	sp, sp, [r12, #24]!
+v8m	2fec	e9ff 93f3	ldrd	r9, r3, [pc, #972]!	@ 0x33bc	@ 0x3cc
+v8m	8654	ea08 5a74	and.w	r10, r8, r4, ror #21
+v8m	3edc	ea0a 32a7	and.w	r2, r10, r7, asr #14
+v8m	6514	ea0c 4a9d	and.w	r10, r12, sp, lsr #18
+v8m	38c34	ea0e 0338	and.w	r3, lr, r8, rrx
+v8m	2fcc	ea0f 0ac3	and.w	r10, pc, r3, lsl #3
+v8m	1efc	ea10 0ff5	tst.w	r0, r5, ror #3
+v8m	4524	ea10 77c1	ands.w	r7, r0, r1, lsl #31
+v8m	12e98	ea15 4f21	tst.w	r5, r1, asr #16
+v8m	d4f0	ea19 5f81	tst.w	r9, r1, lsl #22
+v8m	be78	ea1a 4f10	tst.w	r10, r0, lsr #16
+v8m	3310	ea1a 55aa	ands.w	r5, r10, r10, asr #22
+v8m	67254	ea1b 073e	ands.w	r7, r11, lr, rrx
+v8m	b3b58	ea1b 0d07	ands.w	sp, r11, r7
+v8m	1478	ea1b 1d1d	ands.w	sp, r11, sp, lsr #4
+v8m	a10	ea1b 7ab0	ands.w	r10, r11, r0, ror #30
+v8m	e50	ea26 010d	bic.w	r1, r6, sp
+v8m	129c	ea28 1056	bic.w	r0, r8, r6, lsr #5
+v8m	2494	ea28 3ffb	bic.w	pc, r8, r11, ror #15
+v8m	3a9b0	ea2c 0533	bic.w	r5, r12, r3, rrx
+v8m	2118	ea2d 7780	bic.w	r7, sp, r0, lsl #30
+v8m	1f78	ea2e 4122	bic.w	r1, lr, r2, asr #16
+v8m	1b38	ea33 0da0	bics.w	sp, r3, r0, asr #2
+v8m	3546c	ea39 0400	bics.w	r4, r9, r0
+v8m	12d20	ea39 0f38	bics.w	pc, r9, r8, rrx
+v8m	18a4	ea3b 017a	bics.w	r1, r11, r10, ror #1
+v8m	4aa0	ea3c 504f	bics.w	r0, r12, pc, lsl #21
+v8m	418c	ea3d 40db	bics.w	r0, sp, r11, lsr #19
+v8m	4a1c	ea40 1f55	orr.w	pc, r0, r5, lsr #5
+v8m	8024	ea44 0841	orr.w	r8, r4, r1, lsl #1
+v8m	6250	ea44 57b0	orr.w	r7, r4, r0, ror #22
+v8m	600c0	ea45 0735	orr.w	r7, r5, r5, rrx
+v8m	54af4	ea49 060c	orr.w	r6, r9, r12
+v8m	28cc	ea4b 22e5	orr.w	r2, r11, r5, asr #11
+v8m	3e908	ea4f 060d	mov.w	r6, sp
+v8m	26dc	ea4f 3443	mov.w	r4, r3, lsl #13
+v8m	56250	ea4f 4a98	mov.w	r10, r8, lsr #18
+v8m	32ec	ea4f 7769	mov.w	r7, r9, asr #29
+v8m	20514	ea4f 77f1	mov.w	r7, r1, ror #31
+v8m	38bbc	ea50 0230	orrs.w	r2, r0, r0, rrx
+v8m	e80	ea52 1bb3	orrs.w	r11, r2, r3, ror #6
+v8m	26e4	ea56 554c	orrs.w	r5, r6, r12, lsl #21
+v8m	13d4	ea58 7596	orrs.w	r5, r8, r6, lsr #30
+v8m	72c	ea59 4968	orrs.w	r9, r9, r8, asr #17
+v8m	230b8	ea5b 0703	orrs.w	r7, r11, r3
+v8m	65c58	ea5f 058b	movs.w	r5, r11, lsl #2
+v8m	5584c	ea5f 0730	movs.w	r7, r0, rrx
+v8m	a73e8	ea5f 4533	movs.w	r5, r3, ror #16
+v8m	23218	ea5f 569e	movs.w	r6, lr, lsr #22
+v8m	362c8	ea5f 7a6d	movs.w	r10, sp, asr #29
+v8m	4f38	ea61 059e	orn	r5, r1, lr, lsr #2
+v8m	277c	ea61 4ba8	orn	r11, r1, r8, asr #18
+v8m	584c4	ea63 050a	orn	r5, r3, r10
+v8m	9058	ea65 10c4	orn	r0, r5, r4, lsl #7
+v8m	31e0	ea6c 4436	orn	r4, r12, r6, ror #16
+v8m	3fc	ea6f 0e00	mvn.w	lr, r0
+v8m	335ec	ea6f 10d4	mvn.w	r0, r4, lsr #7
+v8m	d1c8	ea6f 2d02	mvn.w	sp, r2, lsl #8
+v8m	370f8	ea6f 41b4	mvn.w	r1, r4, ror #18
+v8m	1a5ac	ea6f 7aa6	mvn.w	r10, r6, asr #30
+v8m	3c0	ea70 285b	orns	r8, r0, r11, lsr #9
+v8m	548	ea71 214d	orns	r1, r1, sp, lsl #9
+v8m	156c	ea75 0839	orns	r8, r5, r9, rrx
+v8m	11910	ea7c 5670	orns	r6, r12, r0, ror #21
+v8m	40d8	ea7d 7568	orns	r5, sp, r8, asr #29
+v8m	1878c	ea7f 1144	mvns.w	r1, r4, lsl #5
+v8m	57ca0	ea7f 312b	mvns.w	r1, r11, asr #12
+v8m	3a58	ea7f 475a	mvns.w	r7, r10, lsr #17
+v8m	49170	ea7f 4cfe	mvns.w	r12, lr, ror #19
+v8m	153a8	ea88 033f	eor.w	r3, r8, pc, rrx
+v8m	ee8	ea8b 2823	eor.w	r8, r11, r3, asr #8
+v8m	1010	ea8b 381e	eor.w	r8, r11, lr, lsr #12
+v8m	32984	ea8d 010b	eor.w	r1, sp, r11
+v8m	8e38	ea8f 170a	eor.w	r7, pc, r10, lsl #4
+v8m	bf9c	ea8f 1b71	eor.w	r11, pc, r1, ror #5
+v8m	7e748	ea90 0a3e	eors.w	r10, r0, lr, rrx
+v8m	8f4	ea90 15ef	eors.w	r5, r0, pc, asr #7
+v8m	31c80	ea96 2fe9	teq	r6, r9, asr #11
+v8m	c24	ea96 48d6	eors.w	r8, r6, r6, lsr #19
+v8m	54ac	ea97 0f10	teq	r7, r0, lsr #32
+v8m	65c	ea99 1201	eors.w	r2, r9, r1, lsl #4
+v8m	93ef0	ea9b 0fcc	teq	r11, r12, lsl #3
+v8m	3d34	ea9b 13b5	eors.w	r3, r11, r5, ror #6
+v8m	6ea0	ea9c 3f79	teq	r12, r9, ror #13
+v8m	70	eaa0 364d	@ <UNDEFINED> instruction: 0xeaa0364d
+v8m	3695c	eac0 090e	pkhbt	r9, r0, lr
+v8m	47dc	eac5 5e83	pkhbt	lr, r5, r3, lsl #22
+v8m	1a70	eacd 02ae	pkhtb	r2, sp, lr, asr #2
+v8m	cd4	eb01 695b	add.w	r9, r1, r11, lsr #25
+v8m	61d8	eb03 410f	add.w	r1, r3, pc, lsl #16
+v8m	36b8	eb05 0f08	add.w	pc, r5, r8
+v8m	4e54	eb07 4276	add.w	r2, r7, r6, ror #17
+v8m	6df0	eb09 1e28	add.w	lr, r9, r8, asr #4
+v8m	b1eb0	eb0b 043a	add.w	r4, r11, r10, rrx
+v8m	468	eb10 21f4	adds.w	r1, r0, r4, ror #11
+v8m	1b03c	eb15 030e	adds.w	r3, r5, lr
+v8m	24848	eb15 1fdb	cmn.w	r5, r11, lsr #7
+v8m	ae00	eb16 06a4	adds.w	r6, r6, r4, asr #2
+v8m	8e58c	eb17 2f35	cmn.w	r7, r5, ror #8
+v8m	106c	eb1a 0e17	adds.w	lr, r10, r7, lsr #32
+v8m	37288	eb1a 0f3b	cmn.w	r10, r11, rrx
+v8m	10654	eb1b 0c3b	adds.w	r12, r11, r11, rrx
+v8m	25e8	eb1d 1faf	cmn.w	sp, pc, asr #6
+v8m	1d4c8	eb1d 7f0b	cmn.w	sp, r11, lsl #28
+v8m	408	eb1f 6140	adds.w	r1, pc, r0, lsl #25
+v8m	38	eb2b 22c8	@ <UNDEFINED> instruction: 0xeb2b22c8
+v8m	43dc	eb40 27e0	adc.w	r7, r0, r0, asr #11
+v8m	1a28	eb42 11b2	adc.w	r1, r2, r2, ror #6
+v8m	6a24	eb43 0935	adc.w	r9, r3, r5, rrx
+v8m	6388	eb47 7a08	adc.w	r10, r7, r8, lsl #28
+v8m	3868	eb4f 7bd5	adc.w	r11, pc, r5, lsr #31
+v8m	798	eb50 3088	adcs.w	r0, r0, r8, lsl #14
+v8m	704	eb51 36e2	adcs.w	r6, r1, r2, asr #15
+v8m	1c4c	eb5c 1d1d	adcs.w	sp, r12, sp, lsr #4
+v8m	46114	eb5d 0135	adcs.w	r1, sp, r5, rrx
+v8m	2992c	eb5e 0b02	adcs.w	r11, lr, r2
+v8m	d00	eb5f 5d3c	adcs.w	sp, pc, r12, ror #20
+v8m	1c5a4	eb60 0702	sbc.w	r7, r0, r2
+v8m	3e88	eb63 15ad	sbc.w	r5, r3, sp, asr #6
+v8m	1eb0	eb69 5480	sbc.w	r4, r9, r0, lsl #22
+v8m	150	eb69 683c	sbc.w	r8, r9, r12, ror #24
+v8m	19d0	eb69 7a90	sbc.w	r10, r9, r0, lsr #30
+v8m	3f4e8	eb6f 093d	sbc.w	r9, pc, sp, rrx
+v8m	2aa8	eb71 1215	sbcs.w	r2, r1, r5, lsr #4
+v8m	5694	eb72 1281	sbcs.w	r2, r2, r1, lsl #6
+v8m	1154	eb74 5532	sbcs.w	r5, r4, r2, ror #20
+v8m	774dc	eb75 0b06	sbcs.w	r11, r5, r6
+v8m	2a34c	eb76 0532	sbcs.w	r5, r6, r2, rrx
+v8m	140c	eb7f 10e6	sbcs.w	r0, pc, r6, asr #7
+v8m	61c4	eba2 6e96	sub.w	lr, r2, r6, lsr #26
+v8m	2b60	eba8 0a08	sub.w	r10, r8, r8
+v8m	eaf8	eba9 194f	sub.w	r9, r9, pc, lsl #5
+v8m	4	ebac 4626	sub.w	r6, r12, r6, asr #16
+v8m	1f4c	ebac 54fa	sub.w	r4, r12, r10, ror #23
+v8m	48b60	ebaf 053a	sub.w	r5, pc, r10, rrx
+v8m	2a860	ebb1 0d3b	subs.w	sp, r1, r11, rrx
+v8m	710a8	ebb3 4fc6	cmp.w	r3, r6, lsl #19
+v8m	ac8	ebb3 59e7	subs.w	r9, r3, r7, asr #23
+v8m	854	ebb8 067f	subs.w	r6, r8, pc, ror #1
+v8m	4914	ebb8 0f00	cmp.w	r8, r0
+v8m	31058	ebb9 5f94	cmp.w	r9, r4, lsr #22
+v8m	144	ebba 6b41	subs.w	r11, r10, r1, lsl #25
+v8m	ccc	ebbb 6317	subs.w	r3, r11, r7, lsr #24
+v8m	7e5e	ebbc 0c0e	subs.w	r12, r12, lr
+v8m	7f04	ebbc 7f66	cmp.w	r12, r6, asr #29
+v8m	1f4c0	ebbd 4f31	cmp.w	sp, r1, ror #16
+v8m	770	ebc1 32d8	rsb	r2, r1, r8, lsr #15
+v8m	4e60	ebc6 060b	rsb	r6, r6, r11
+v8m	1ac	ebc7 65ef	rsb	r5, r7, pc, asr #27
+v8m	80ffc	ebcb 0e3a	rsb	lr, r11, r10, rrx
+v8m	174	ebcb 7280	rsb	r2, r11, r0, lsl #30
+v8m	1f38	ebcc 7e78	rsb	lr, r12, r8, ror #29
+v8m	988	ebd0 38a4	rsbs	r8, r0, r4, asr #14
+v8m	4aac	ebd3 0f04	rsbs	pc, r3, r4
+v8m	72cc	ebd9 3ed1	rsbs	lr, r9, r1, lsr #15
+v8m	68ac	ebdd 7007	rsbs	r0, sp, r7, lsl #28
+v8m	23e4	ebdf 333a	rsbs	r3, pc, r10, ror #12
+v8m	584	ec09 092f	@ <UNDEFINED> instruction: 0xec09092f
+v8m	24	ec22 f49d	stc	4, cr15, [r2], #-628	@ 0xfffffd8c
+v8m	57a8	ec24 4800	stc	8, cr4, [r4], #-0
+v8m	ef0	ec36 49f9	ldc	9, cr4, [r6], #-996	@ 0xfffffc1c
+v8m	b4a0	ec36 6404	ldc	4, cr6, [r6], #-16
+v8m	288a4	ec47 3a30	vmov	s1, s2, r3, r7
+v8m	908	ec4c a77b	mcrr	7, 7, r10, r12, cr11
+v8m	c760	ec54 5b13	vmov	r5, r4, d3
+v8m	13ac	ec54 d5e1	mrrc	5, 14, sp, r4, cr1
+v8m	442c	ec64 6801	stcl	8, cr6, [r4], #-4
+v8m	bcc	ec6c 5162	stcl	1, cr5, [r12], #-392	@ 0xfffffe78
+v8m	2424	ec72 2803	ldcl	8, cr2, [r2], #-12
+v8m	810	ec7a 9266	ldcl	2, cr9, [r10], #-408	@ 0xfffffe68
+v8m	e4c	ec88 b680	stc	6, cr11, [r8], {128}	@ 0x80
+v8m	bb0	ec8c c201	stc	2, cr12, [r12], {1}
+v8m	25b8	ec93 461a	ldc	6, cr4, [r3], {26}
+v8m	304	ec98 ec87	ldc	12, cr14, [r8], {135}	@ 0x87
+v8m	f44	ec9e 4a43	vldmia	lr, {s8-s74}
+v8m	1e50	eca2 2d07	stc	13, cr2, [r2], #28
+v8m	9f0	eca6 215e	stc	1, cr2, [r6], #376	@ 0x178
+v8m	2304	ecad 0b29	fstmiax	sp!, {d0-d19}	@ Deprecated
+v8m	3cde8	ecaf 0300	stc	3, cr0, [pc]	@ 0x3cdec
+v8m	184	ecb0 fce8	ldc	12, cr15, [r0], #928	@ 0x3a0
+v8m	9d94	ecb2 2200	ldc	2, cr2, [r2]
+v8m	19dd0	ecb2 3506	ldc	5, cr3, [r2], #24
+v8m	1330	ecb4 0a94	vldmia	r4!, {s0-s147}
+v8m	b60	ecc0 f682	stcl	6, cr15, [r0], {130}	@ 0x82
+v8m	a2a4	ecc2 0abb	vstmia	r2, {s1-s187}
+v8m	1c70	ecc3 ab83	fstmiax	r3, {d26-d90}	@ Deprecated
+v8m	5be8	ecce 3f11	stcl	15, cr3, [lr], {17}
+v8m	220	ecd1 a1f0	ldcl	1, cr10, [r1], {240}	@ 0xf0
+v8m	1008	ecd3 3b81	fldmiax	r3, {d19-d82}	@ Deprecated
+v8m	1400	ecdd 9e1d	ldcl	14, cr9, [sp], {29}
+v8m	110	ece0 177f	stcl	7, cr1, [r0], #508	@ 0x1fc
+v8m	628	ece1 3a76	vstmia	r1!, {s7-s124}
+v8m	2934	ece9 df03	stcl	15, cr13, [r9], #12
+v8m	f924	ecec 6600	stcl	6, cr6, [r12]
+v8m	125bc	ecf2 1604	ldcl	6, cr1, [r2], #16
+v8m	200	ecf9 34ab	ldcl	4, cr3, [r9], #684	@ 0x2ac
+v8m	9290	ecf9 bb8d	fldmiax	r9!, {d27-d96}	@ Deprecated
+v8m	9bec	ecfd aa2e	vpop	{s21-s66}
+v8m	14e6c	ed02 3504	stc	5, cr3, [r2, #-16]
+v8m	2b4	ed05 2cab	stc	12, cr2, [r5, #-684]	@ 0xfffffd54
+v8m	2c80	ed07 1b13	vstr	d1, [r7, #-76]	@ 0xffffffb4
+v8m	92c5c	ed0c ba02	vstr	s22, [r12, #-8]
+v8m	3e0e4	ed10 1a02	vldr	s2, [r0, #-8]
+v8m	444	ed11 22e9	ldc	2, cr2, [r1, #-932]	@ 0xfffffc5c
+v8m	22ec	ed24 1ad8	vstmdb	r4!, {s2-s217}
+v8m	510	ed28 9629	stc	6, cr9, [r8, #-164]!	@ 0xffffff5c
+v8m	4088	ed2c 4403	stc	4, cr4, [r12, #-12]!
+v8m	2a64	ed2f 1be5	fstmdbx	pc!, {d1-d114}	@ Deprecated
+v8m	2588	ed30 9a00	vldmdb	r0!, {s18-s17}
+v8m	2cbe0	ed3d 6500	ldc	5, cr6, [sp, #-0]
+v8m	1568	ed3d a501	ldc	5, cr10, [sp, #-4]!
+v8m	890	ed3e e214	ldc	2, cr14, [lr, #-80]!	@ 0xffffffb0
+v8m	a24	ed3f 7bbb	fldmdbx	pc!, {d7-d99}	@ Deprecated
+v8m	c64c	ed40 d804	stcl	8, cr13, [r0, #-16]
+v8m	a68	ed4d 6563	stcl	5, cr6, [sp, #-396]	@ 0xfffffe74
+v8m	3e08	ed50 4b5b	vldr	d20, [r0, #-364]	@ 0xfffffe94
+v8m	1daec	ed57 f303	ldcl	3, cr15, [r7, #-12]
+v8m	290	ed59 6899	ldcl	8, cr6, [r9, #-612]	@ 0xfffffd9c
+v8m	4e0	ed68 974c	stcl	7, cr9, [r8, #-304]!	@ 0xfffffed0
+v8m	925c	ed6d 4a36	vpush	{s9-s62}
+v8m	17dec	ed6e 0e04	stcl	14, cr0, [lr, #-16]!
+v8m	36c	ed76 a592	ldcl	5, cr10, [r6, #-584]!	@ 0xfffffdb8
+v8m	16948	ed79 3c01	ldcl	12, cr3, [r9, #-4]!
+v8m	4ac	ed8b 9246	stc	2, cr9, [r11, #280]	@ 0x118
+v8m	8b64	ed8c 3306	stc	3, cr3, [r12, #24]
+v8m	3e0	ed8d ab35	vstr	d10, [sp, #212]	@ 0xd4
+v8m	32558	ed90 6a04	vldr	s12, [r0, #16]
+v8m	9e4	ed97 a803	ldc	8, cr10, [r7, #12]
+v8m	728	ed99 3dab	ldc	13, cr3, [r9, #684]	@ 0x2ac
+v8m	182d4	eda0 3c05	stc	12, cr3, [r0, #20]!
+v8m	2bdb0	eda2 3d00	stc	13, cr3, [r2]
+v8m	128	edab d2b5	stc	2, cr13, [r11, #724]!	@ 0x2d4
+v8m	884	edb3 56ba	ldc	6, cr5, [r3, #744]!	@ 0x2e8
+v8m	3e30	edb8 3606	ldc	6, cr3, [r8, #24]!
+v8m	e0c	edca 0432	stcl	4, cr0, [r10, #200]	@ 0xc8
+v8m	be8	edca 3c01	stcl	12, cr3, [r10, #4]
+v8m	11118	edcd 9b03	vstr	d25, [sp, #12]
+v8m	2038	edd3 f6a2	ldcl	6, cr15, [r3, #648]	@ 0x288
+v8m	163c	edd8 1b5c	vldr	d17, [r8, #368]	@ 0x170
+v8m	2fefc	edde 0500	ldcl	5, cr0, [lr]
+v8m	1a570	edde e401	ldcl	4, cr14, [lr, #4]
+v8m	3bae0	eddf 3d00	ldcl	13, cr3, [pc]	@ 0x3bae4
+v8m	b08	ede3 e239	stcl	2, cr14, [r3, #228]!	@ 0xe4
+v8m	8f80	ede5 d608	stcl	6, cr13, [r5, #32]!
+v8m	630	edee 7aee	@ <UNDEFINED> instruction: 0xedee7aee
+v8m	2a8	edf6 c084	ldcl	0, cr12, [r6, #528]!	@ 0x210
+v8m	2400c	edfe f604	ldcl	6, cr15, [lr, #16]!
+v8m	2c4	ee05 7a89	vmla.f32	s14, s11, s18
+v8m	2fc	ee18 0b90	vmov.32	r0, d24[0]
+v8m	10944	ee20 aa2c	vmul.f32	s20, s0, s25
+v8m	300a4	ee21 2b9f	vmov.32	d17[1], r2
+v8m	6918	ee2e ebc5	vnmul.f64	d14, d30, d5
+v8m	d28	ee3a 0a0f	vadd.f32	s0, s20, s30
+v8m	930	ee3d 2b63	vsub.f64	d2, d13, d19
+v8m	c4	ee43 400c	cdp	0, 4, cr4, cr3, cr12, {0}
+v8m	8f3c	ee4e 2a6c	vmls.f32	s5, s28, s25
+v8m	2a08	ee51 ca0f	vnmls.f32	s25, s2, s30
+v8m	131d0	ee5d aae3	vnmla.f32	s21, s27, s7
+v8m	6ac	ee82 3ae0	@ <UNDEFINED> instruction: 0xee823ae0
+v8m	6894	ee8c 5a01	vdiv.f32	s10, s24, s2
+v8m	1bf0	eea5 4b89	vfma.f64	d4, d21, d9
+v8m	1a8e4	eeb0 4a4d	vmov.f32	s8, s26
+v8m	70940	eeb4 7be2	vcmpe.f64	d7, d18
+v8m	3632c	eeb5 eac9	vcmpe.f32	s28, #0.0
+v8m	4206c	eeb6 7bc7	vrintz.f64	d7, d7
+v8m	422bc	eeb6 db43	vrintr.f64	d13, d3
+v8m	98f08	eeba 5b6b	vcvt.f64.s16	d5, d5, #-7
+v8m	5739c	eebe 1a44	vcvt.s16.f32	s2, s2, #8
+v8m	28120	eebe db68	vcvt.s16.f64	d13, d13, #-1
+v8m	234	eec6 61f5	mcr	1, 6, r6, cr6, cr5, {7}
+v8m	6754	eed6 4b6d	vfnma.f64	d20, d6, d29
+v8m	4534	eed9 fbad	vfnms.f64	d31, d25, d29
+v8m	da1c	eee8 8a48	vfms.f32	s17, s16, s16
+v8m	66174	eef1 6bc1	vsqrt.f64	d22, d1
+v8m	3454	eef2 4a4b	vcvtb.f32.f16	s9, s22
+v8m	263a8	eef3 7bc7	vcvtt.f16.f64	s15, d7
+v8m	2fa8	eef4 3b4b	vcmp.f64	d19, d11
+v8m	1b5dc	eef7 5a46	vrintx.f32	s11, s12
+v8m	402f8	eef7 fa09	vmov.f32	s31, #121	@ 0x3fc80000  1.5625000
+v8m	fbb8	eefa fa66	vcvt.f32.s16	s31, s31, #3
+v8m	54e3c	eefb aac3	vcvt.f32.u32	s21, s21, #26
+v8m	2e0	eefc 6057	mrc	0, 7, r6, cr12, cr7, {2}
+v8m	4639c	eefc fb41	vcvtr.u32.f64	s31, d1
+v8m	51a8	eefc fe76	mrc	14, 7, APSR_nzcv, cr12, cr6, {3}
+v8m	770d8	eefd bb04	vmov.f64	d27, #212	@ 0xbea00000 -0.3125000
+v8m	9c0a4	eefd bbcd	vcvt.s32.f64	s23, d13
+v8m	2ae30	eefd eb6f	vcvtr.s32.f64	s29, d31
+v8m	b0	ef45 bbfb	@ <UNDEFINED> instruction: 0xef45bbfb
+v8m	3d030	f00f 0c1e	and.w	r12, pc, #30
+v8m	47f50	f012 0e10	ands.w	lr, r2, #16
+v8m	7664	f013 3f4f	tst.w	r3, #1330597711	@ 0x4f4f4f4f
+v8m	7e80	f01e 0f02	tst.w	lr, #2
+v8m	3c	f022 1f2f	bic.w	pc, r2, #3080239	@ 0x2f002f
+v8m	5c7e8	f028 0100	bic.w	r1, r8, #0
+v8m	62648	f037 0417	bics.w	r4, r7, #23
+v8m	1e0	f049 612a	orr.w	r1, r9, #178257920	@ 0xaa00000
+v8m	c874	f04d 0a12	orr.w	r10, sp, #18
+v8m	41a	f04f 0e01	mov.w	lr, #1
+v8m	428	f04f 45a1	mov.w	r5, #1350565888	@ 0x50800000
+v8m	d8	f058 78f0	orrs.w	r8, r8, #31457280	@ 0x1e00000
+v8m	a87a8	f05f 0a03	movs.w	r10, #3
+v8m	b614	f05f 158d	movs.w	r5, #9240717	@ 0x8d008d
+v8m	45d8	f060 0f02	orn	pc, r0, #2
+v8m	90	f060 141c	orn	r4, r0, #1835036	@ 0x1c001c
+v8m	ba8dc	f06f 0c15	mvn.w	r12, #21
+v8m	76d4	f06f 754d	mvn.w	r5, #53739520	@ 0x3340000
+v8m	2860	f070 0d1b	orns	sp, r0, #27
+v8m	2f4	f07d 4bde	orns	r11, sp, #1862270976	@ 0x6f000000
+v8m	12e	f07f 031e	mvns.w	r3, #30
+v8m	8528	f07f 22d2	mvns.w	r2, #3523269120	@ 0xd200d200
+v8m	4b9b0	f080 0000	eor.w	r0, r0, #0
+v8m	5d8	f08b 798b	eor.w	r9, r11, #18219008	@ 0x1160000
+v8m	9472c	f092 0b1d	eors.w	r11, r2, #29
+v8m	a9ec	f098 4f8a	teq	r8, #1157627904	@ 0x45000000
+v8m	248	f09a 4b6d	eors.w	r11, r10, #3976200192	@ 0xed000000
+v8m	a8	f0b3 31df	@ <UNDEFINED> instruction: 0xf0b331df
+v8m	24c	f0dd a869	bcc.w	0xdd322
+v8m	492e8	f101 0112	add.w	r1, r1, #18
+v8m	8401c	f11c 0817	adds.w	r8, r12, #23
+v8m	79c9c	f11d 0f1c	cmn.w	sp, #28
+v8m	260	f148 6208	adc.w	r2, r8, #142606336	@ 0x8800000
+v8m	2dc94	f14a 0600	adc.w	r6, r10, #0
+v8m	22f10	f153 2700	adcs.w	r7, r3, #0
+v8m	2d0	f154 01cc	adcs.w	r1, r4, #204	@ 0xcc
+v8m	fe4	f165 004b	sbc.w	r0, r5, #75	@ 0x4b
+v8m	5ac00	f16c 060e	sbc.w	r6, r12, #14
+v8m	5d628	f171 0c0a	sbcs.w	r12, r1, #10
+v8m	bc	f178 7ec9	sbcs.w	lr, r8, #26345472	@ 0x1920000
+v8m	60	f191 5015	@ <UNDEFINED> instruction: 0xf1915015
+v8m	86000	f1ab 0801	sub.w	r8, r11, #1
+v8m	98	f1b7 8762	bvs.w	0x37f60
+v8m	a0f8	f1b9 0918	subs.w	r9, r9, #24
+v8m	50e64	f1ba 0f17	cmp.w	r10, #23
+v8m	12168	f1ce 0002	rsb	r0, lr, #2
+v8m	b0d8	f1d9 0f03	rsbs	pc, r9, #3
+v8m	594	f202 077e	addw	r7, r2, #126	@ 0x7e
+v8m	684	f209 8905	bhi.w	0x89892
+v8m	f7fc	f20f 0a14	addw	r10, pc, #20
+v8m	49ad8	f240 0f19	movw	pc, #25
+v8m	1ec	f242 7c96	movw	r12, #10134	@ 0x2796
+v8m	e44	f278 8593	bls.w	0x3996e
+v8m	114	f27f 15e2	@ <UNDEFINED> instruction: 0xf27f15e2
+v8m	50	f299 fbd6	bl	0x299800
+v8m	3d50	f2a7 0513	subw	r5, r7, #19
+v8m	94	f2df a73c	blt.w	0x5ff10
+v8m	37724	f304 0a18	ssat	r10, #25, r4
+v8m	a0	f305 2219	ssat	r2, #26, r5, lsl #8
+v8m	9ecb8	f323 0716	ssat16	r7, #23, r3
+v8m	708	f329 2846	ssat	r8, #7, r9, asr #9
+v8m	7c	f34c 98dc	b.w	0xb4c238
+v8m	394	f34e 2390	sbfx	r3, lr, #10, #17
+v8m	2ac	f362 0901	bfi	r9, r2, #0, #2
+v8m	14dc	f36f 381f	bfc	r8, #12, #20
+v8m	574bc	f380 8698	msr	SP_NS, r0
+v8m	bc	f380 880a	msr	MSPLIM, r0
+v8m	7fdc	f382 8888	msr	MSP_NS, r2
+v8m	2ea	f383 8808	msr	MSP, r3
+v8m	5590	f385 0a18	usat	r10, #24, r5
+v8m	630b8	f38b 8789	msr	PSP_NS, r11
+v8m	1a60	f38c 7e1e	usat	lr, #30, r12, lsl #28
+v8m	7f41c	f396 868b	msr	PSPLIM_NS, r6
+v8m	1230c	f39f 8f91	msr	BASEPRI_NS, pc
+v8m	4a8	f3a3 73d4	usat	r3, #20, r3, asr #31
+v8m	14568	f3a5 0c12	usat16	r12, #18, r5
+v8m	8	f3af 5123	@ <UNDEFINED> instruction: 0xf3af5123
+v8m	5b7e	f3bf 8f5f	dmb	sy
+v8m	d84	f3c9 07d2	ubfx	r7, r9, #3, #19
+v8m	22064	f3ea 8110	mrs	r1, PRIMASK
+v8m	3f2	f3ef 8005	mrs	r0, IPSR
+v8m	3f8	f3ef 8094	mrs	r0, CONTROL_NS
+v8m	7fa6	f3ef 850a	mrs	r5, MSPLIM
+v8m	24694	f3f2 8301	mrs	r3, IAPSR
+v8m	6448c	f3f4 878b	mrs	r7, PSPLIM_NS
+v8m	c1c5c	f3f5 8893	mrs	r8, FAULTMASK_NS
+v8m	97f90	f3fb 8c02	mrs	r12, EAPSR
+v8m	40	f40c 4de3	and.w	sp, r12, #29056	@ 0x7180
+v8m	179c	f417 772b	ands.w	r7, r7, #684	@ 0x2ac
+v8m	278	f42c 815d	beq.w	0xfff2c536
+v8m	165c	f431 1102	bics.w	r1, r1, #2129920	@ 0x208000
+v8m	2a0	f479 ae38	bne.w	0xffff9f14
+v8m	118	f4a3 acc9	bcs.w	0xfffe3aae
+v8m	2c	f4db 03d9	@ <UNDEFINED> instruction: 0xf4db03d9
+v8m	488	f50a 6678	add.w	r6, r10, #3968	@ 0xf80
+v8m	6fc	f513 7728	adds.w	r7, r3, #672	@ 0x2a0
+v8m	dab4	f51c 4f01	cmn.w	r12, #33024	@ 0x8100
+v8m	140	f51c a67d	bmi.w	0xfff5ce3e
+v8m	54	f539 27a7	@ <UNDEFINED> instruction: 0xf53927a7
+v8m	70c	f54e 8be9	bpl.w	0xfff8eee2
+v8m	178	f5a1 161e	sub.w	r6, r1, #2588672	@ 0x278000
+v8m	644	f5b0 748a	subs.w	r4, r0, #276	@ 0x114
+v8m	1610	f5b8 7fea	cmp.w	r8, #468	@ 0x1d4
+v8m	74	f5c0 7f9d	rsb	pc, r0, #314	@ 0x13a
+v8m	d4	f5d8 599f	rsbs	r9, r8, #5088	@ 0x13e0
+v8m	ac	f5e1 a37c	bvc.w	0xfff617a8
+v8m	0	f63a 74ab	@ <UNDEFINED> instruction: 0xf63a74ab
+v8m	ea8	f6a7 8739	bge.w	0xfff28d1e
+v8m	210	f6af 1f6f	subw	pc, pc, #2415	@ 0x96f
+v8m	1d0	f6cd 0c05	movt	r12, #55301	@ 0xd805
+v8m	35c	f72b 8efe	bgt.w	0xfffac15c
+v8m	57c	f75a a657	ble.w	0xfff5b22e
+v8m	10	f76c 7191	@ <UNDEFINED> instruction: 0xf76c7191
+v8m	2a4	f7f2 a8cc	udf.w	#10444	@ 0x28cc
+v8m	6804	f800 cdf8	strb.w	r12, [r0, #-248]!
+v8m	1ea58	f801 39e8	strb.w	r3, [r1], #-232
+v8m	8448	f801 3b74	strb.w	r3, [r1], #116
+v8m	510c	f805 0f82	strb.w	r0, [r5, #130]!
+v8m	f30	f805 7054	strb.w	r7, [r5, r4, lsl #1]
+v8m	8df4	f805 ee00	strbt	lr, [r5]
+v8m	527c	f806 5e65	strbt	r5, [r6, #101]
+v8m	4bd8	f80a 5ca3	strb.w	r5, [r10, #-163]
+v8m	b24cc	f80c 0c00	strb.w	r0, [r12]
+v8m	12170	f80e c0cc	strb.w	r12, [lr, r12]
+v8m	10dc8	f810 4c9c	ldrb.w	r4, [r0, #-156]
+v8m	8214	f810 6969	ldrb.w	r6, [r0], #-105
+v8m	1120	f811 3039	ldrb.w	r3, [r1, r9, lsl #3]
+v8m	be188	f812 4e00	ldrbt	r4, [r2]
+v8m	5a3e4	f814 fd5c	pld	[r4, #-92]!
+v8m	e58	f816 6b4e	ldrb.w	r6, [r6], #78
+v8m	599dc	f817 fba2	pld	[r7], #162
+v8m	16b0	f818 f0e4	pld	[r8, r4, lsl #2]
+v8m	c334	f81a df56	ldrb.w	sp, [r10, #86]!
+v8m	62534	f81a fff1	pld	[r10, #241]!
+v8m	6f64	f81c 1dad	ldrb.w	r1, [r12, #-173]!
+v8m	47ac	f81c 7e77	ldrbt	r7, [r12, #119]
+v8m	ed44	f81c fc11	pld	[r12, #-17]
+v8m	2125c	f81c fe48	pld	[r12, #72]
+v8m	74c00	f81d f942	pld	[sp], #-66
+v8m	e310	f81e 40cb	ldrb.w	r4, [lr, r11]
+v8m	dc7c	f81f 27a5	ldrb.w	r2, [pc, #-1957]	@ 0xd4db
+v8m	37748	f81f f200	pld	[pc, #-512]	@ 0x3754c
+v8m	d23c	f823 5d67	strh.w	r5, [r3, #-103]!
+v8m	15cbc	f823 ee20	strht	lr, [r3, #32]
+v8m	12784	f824 008e	strh.w	r0, [r4, lr]
+v8m	14af0	f824 dd00	strh.w	sp, [r4]!
+v8m	57a30	f827 9e00	strht	r9, [r7]
+v8m	11628	f827 f02f	strh.w	pc, [r7, pc, lsl #2]
+v8m	2b14	f828 89df	strh.w	r8, [r8], #-223
+v8m	c1c	f829 0feb	strh.w	r0, [r9, #235]!
+v8m	101f8	f829 6cb7	strh.w	r6, [r9, #-183]
+v8m	1a50	f82e cb55	strh.w	r12, [lr], #85
+v8m	9e24	f830 8086	ldrh.w	r8, [r0, r6]
+v8m	ed8c	f830 fbce	pldw	[r0], #206
+v8m	43c	f831 8c0b	ldrh.w	r8, [r1, #-11]
+v8m	824	f832 005d	ldrh.w	r0, [r2, sp, lsl #1]
+v8m	3158	f836 bd7b	ldrh.w	r11, [r6, #-123]!
+v8m	8b68	f838 ffdc	pldw	[r8, #220]!
+v8m	41cc	f839 ced7	ldrht	r12, [r9, #215]
+v8m	1914	f83a 2ba0	ldrh.w	r2, [r10], #160
+v8m	34c	f83a 5f0f	ldrh.w	r5, [r10, #15]!
+v8m	138f4	f83b 090a	ldrh.w	r0, [r11], #-10
+v8m	1ebf0	f83c f9ef	pldw	[r12], #-239
+v8m	51428	f83e fd66	pldw	[lr, #-102]!
+v8m	38680	f83e fe69	pldw	[lr, #105]
+v8m	e454	f83f 8679	ldrh.w	r8, [pc, #-1657]	@ 0xdddf
+v8m	38ba4	f83f f54c	pldw	[pc, #-1356]	@ 0x3865c
+v8m	33c8	f841 8ef3	strt	r8, [r1, #243]
+v8m	1c78	f845 cdac	str.w	r12, [r5, #-172]!
+v8m	108	f849 10d7	str.w	r1, [r9, r7, lsl #1]
+v8m	94d4	f84a d9b9	str.w	sp, [r10], #-185
+v8m	1394	f84d 3c70	str.w	r3, [sp, #-112]
+v8m	3ad0	f84e 0f1c	str.w	r0, [lr, #28]!
+v8m	ca5c	f84e 80ca	str.w	r8, [lr, r10]
+v8m	17a0	f84e bb4c	str.w	r11, [lr], #76
+v8m	2ad4	f851 fee4	ldrt	pc, [r1, #228]
+v8m	1958	f852 3dcc	ldr.w	r3, [r2, #-204]!
+v8m	32fc	f853 8f08	ldr.w	r8, [r3, #8]!
+v8m	11d4	f856 493d	ldr.w	r4, [r6], #-61
+v8m	1b14	f85c 0b54	ldr.w	r0, [r12], #84
+v8m	a640	f85c 5c60	ldr.w	r5, [r12, #-96]
+v8m	1fa70	f85c 904c	ldr.w	r9, [r12, r12]
+v8m	3028	f85c a01b	ldr.w	r10, [r12, r11, lsl #1]
+v8m	20184	f85c ce00	ldrt	r12, [r12]
+v8m	11958	f85f 7bc9	ldr.w	r7, [pc, #-3017]	@ 0x10d93
+v8m	974	f881 45b4	strb.w	r4, [r1, #1460]	@ 0x5b4
+v8m	219f8	f882 001b	strb.w	r0, [r2, #27]
+v8m	148	f896 6878	ldrb.w	r6, [r6, #2168]	@ 0x878
+v8m	11a8	f89d c011	ldrb.w	r12, [sp, #17]
+v8m	3a48	f89d f3fd	pld	[sp, #1021]	@ 0x3fd
+v8m	4f864	f8aa 6017	strh.w	r6, [r10, #23]
+v8m	358	f8ae 320a	strh.w	r3, [lr, #522]	@ 0x20a
+v8m	29c	f8b7 101b	ldrh.w	r1, [r7, #27]
+v8m	19c	f8ba 10ad	ldrh.w	r1, [r10, #173]	@ 0xad
+v8m	1808	f8be f6b6	pldw	[lr, #1718]	@ 0x6b6
+v8m	7e0	f8c6 8ae1	str.w	r8, [r6, #2785]	@ 0xae1
+v8m	2d6	f8c6 a000	str.w	r10, [r6]
+v8m	f704	f8cb 8005	str.w	r8, [r11, #5]
+v8m	136dc	f8d2 200d	ldr.w	r2, [r2, #13]
+v8m	11c	f8d6 06ae	ldr.w	r0, [r6, #1710]	@ 0x6ae
+v8m	89c	f90b 1e6e	@ <UNDEFINED> instruction: 0xf90b1e6e
+v8m	60a0	f910 adcd	ldrsb.w	r10, [r0, #-205]!
+v8m	206a8	f910 fdf0	pli	[r0, #-240]!
+v8m	156ec	f911 ac66	ldrsb.w	r10, [r1, #-102]
+v8m	44f0	f912 5eec	ldrsbt	r5, [r2, #236]
+v8m	3c58	f913 4f99	ldrsb.w	r4, [r3, #153]!
+v8m	1a88	f914 5953	ldrsb.w	r5, [r4], #-83
+v8m	42d0	f914 9bac	ldrsb.w	r9, [r4], #172
+v8m	31c34	f914 f932	pli	[r4], #-50
+v8m	296f4	f916 10c8	ldrsb.w	r1, [r6, r8]
+v8m	77cd8	f916 fb5a	pli	[r6], #90
+v8m	b1c8	f919 fc80	pli	[r9, #-128]
+v8m	1634	f91a 40a3	ldrsb.w	r4, [r10, r3, lsl #2]
+v8m	6ca78	f91a fe74	pli	[r10, #116]
+v8m	2ecfc	f91a ffd9	pli	[r10, #217]!
+v8m	19408	f91d f026	pli	[sp, r6, lsl #2]
+v8m	50c	f91f 2dc8	ldrsb.w	r2, [pc, #-3528]	@ 0xfffff748
+v8m	2b830	f91f fb7d	pli	[pc, #-2941]	@ 0x2acb7
+v8m	dfc0	f934 30aa	ldrsh.w	r3, [r4, r10, lsl #2]
+v8m	2b274	f934 3f67	ldrsh.w	r3, [r4, #103]!
+v8m	6df60	f934 ad00	ldrsh.w	r10, [r4]!
+v8m	151c	f936 bc07	ldrsh.w	r11, [r6, #-7]
+v8m	4e1c	f938 0bc1	ldrsh.w	r0, [r8], #193
+v8m	6604	f939 7998	ldrsh.w	r7, [r9], #-152
+v8m	123a8	f93c 9080	ldrsh.w	r9, [r12, r0]
+v8m	8274	f93c fe57	ldrsht	pc, [r12, #87]
+v8m	bbec	f93d 3dbc	ldrsh.w	r3, [sp, #-188]!
+v8m	7634	f93f 0c8c	ldrsh.w	r0, [pc, #-3212]	@ 0x69ac
+v8m	1661c	f993 1000	ldrsb.w	r1, [r3]
+v8m	20ed4	f996 9015	ldrsb.w	r9, [r6, #21]
+v8m	2ef0	f99c fae6	pli	[r12, #2790]	@ 0xae6
+v8m	2d8	f99d af92	ldrsb.w	r10, [sp, #3986]	@ 0xf92
+v8m	2b8	f9b6 58f5	ldrsh.w	r5, [r6, #2293]	@ 0x8f5
+v8m	7230	f9b9 5014	ldrsh.w	r5, [r9, #20]
+v8m	915c	fa00 fab8	sxtah	r10, r0, r8, ror #24
+v8m	31c40	fa08 fc0e	lsl.w	r12, r8, lr
+v8m	b74	fa10 f08a	uxtah	r0, r0, r10
+v8m	2e7f0	fa17 fd97	uxtah	sp, r7, r7, ror #8
+v8m	4609c	fa18 ff05	lsls.w	pc, r8, r5
+v8m	27c4	fa23 faa8	sxtab16	r10, r3, r8, ror #16
+v8m	55dc	fa2a fb82	sxtab16	r11, r10, r2
+v8m	b0c	fa2c f401	lsr.w	r4, r12, r1
+v8m	4822c	fa2f f28f	sxtb16	r2, pc
+v8m	841c	fa33 f8b7	uxtab16	r8, r3, r7, ror #24
+v8m	30c9c	fa3e fe89	uxtab16	lr, lr, r9
+v8m	ba7a0	fa3f fe0c	lsrs.w	lr, pc, r12
+v8m	8f24	fa41 fa89	sxtab	r10, r1, r9
+v8m	5598	fa48 f804	asr.w	r8, r8, r4
+v8m	199c	fa49 f2b0	sxtab	r2, r9, r0, ror #24
+v8m	4b228	fa58 f700	asrs.w	r7, r8, r0
+v8m	2538	fa58 fc88	uxtab	r12, r8, r8
+v8m	d054	fa5d faa2	uxtab	r10, sp, r2, ror #16
+v8m	f4c8	fa5f f992	uxtb.w	r9, r2, ror #8
+v8m	49c78	fa6e f309	ror.w	r3, lr, r9
+v8m	19400	fa7d fd0a	rors.w	sp, sp, r10
+v8m	22cd4	fa82 f4a0	qsub	r4, r0, r2
+v8m	10c4c	fa85 f22f	shadd8	r2, r5, pc
+v8m	94c80	fa85 fa90	qdadd	r10, r0, r5
+v8m	20a60	fa86 f449	uadd8	r4, r6, r9
+v8m	3a000	fa8c fc84	qadd	r12, r4, r12
+v8m	5e9d0	fa8f fc60	uhadd8	r12, pc, r0
+v8m	10e80	fa93 fda6	rbit	sp, r3
+v8m	9320	fa95 f49b	rev16.w	r4, r5
+v8m	1da54	fa96 f585	rev.w	r5, r6
+v8m	b3d38	fa98 f8bc	revsh.w	r8, r8
+v8m	21424	fa98 fb0f	sadd16	r11, r8, pc
+v8m	42b30	fa9d f21d	qadd16	r2, sp, sp
+v8m	5fec	fa9d fb5f	uqadd16	r11, sp, pc
+v8m	72328	faa0 f542	uasx	r5, r0, r2
+v8m	9d80	faa0 fd0d	sasx	sp, r0, sp
+v8m	10e18	faa2 fc8c	sel	r12, r2, r12
+v8m	36694	faab f414	qasx	r4, r11, r4
+v8m	4cb74	faab fe6b	uhasx	lr, r11, r11
+v8m	3aa0	faae fe5d	uqasx	lr, lr, sp
+v8m	9cd5c	fab6 f78e	clz	r7, r6
+v8m	84	fab9 4706	@ <UNDEFINED> instruction: 0xfab94706
+v8m	37ed8	fac3 f96d	uhsub8	r9, r3, sp
+v8m	35b74	fac4 f323	shsub8	r3, r4, r3
+v8m	39850	fad4 f246	usub16	r2, r4, r6
+v8m	13598	fad7 f902	ssub16	r9, r7, r2
+v8m	c0680	fada f558	uqsub16	r5, r10, r8
+v8m	40eac	fada fd1d	qsub16	sp, r10, sp
+v8m	2021c	fae7 f307	ssax	r3, r7, r7
+v8m	28a30	faec f56c	uhsax	r5, r12, r12
+v8m	3ae28	faed f213	qsax	r2, sp, r3
+v8m	6e97c	faee fc57	uqsax	r12, lr, r7
+v8m	a04d0	faef f943	usax	r9, pc, r3
+v8m	3a88	fb05 3013	mls	r0, r5, r3, r3
+v8m	f5c4	fb06 c005	mla	r0, r6, r5, r12
+v8m	186d8	fb07 f50b	mul.w	r5, r7, r11
+v8m	f918	fb11 d732	smlatt	r7, r1, r2, sp
+v8m	2774	fb13 3c13	smlabt	r12, r3, r3, r3
+v8m	9ee04	fb13 f31d	smulbt	r3, r3, sp
+v8m	998d0	fb15 f929	smultb	r9, r5, r9
+v8m	6c80	fb17 800b	smlabb	r0, r7, r11, r8
+v8m	198ec	fb17 f10f	smulbb	r1, r7, pc
+v8m	3f0	fb19 7226	smlatb	r2, r9, r6, r7
+v8m	7a1d8	fb1d f938	smultt	r9, sp, r8
+v8m	a0cd8	fb25 f303	smuad	r3, r5, r3
+v8m	2928	fb26 af1f	smladx	pc, r6, pc, r10
+v8m	24ca0	fb2b f710	smuadx	r7, r11, r0
+v8m	68bc	fb2f 300a	smlad	r0, pc, r10, r3
+v8m	21d0	fb38 df1c	smlawt	pc, r8, r12, sp
+v8m	23968	fb3a fb1f	smulwt	r11, r10, pc
+v8m	ebe0	fb3b c50d	smlawb	r5, r11, sp, r12
+v8m	3a0f8	fb3f f70e	smulwb	r7, pc, lr
+v8m	9e74	fb48 fe10	smusdx	lr, r8, r0
+v8m	1fe4	fb49 7f0f	smlsd	pc, r9, pc, r7
+v8m	67c88	fb4d fb0b	smusd	r11, sp, r11
+v8m	25f0	fb4f c716	smlsdx	r7, pc, r6, r12
+v8m	2bdd8	fb50 f60b	smmul	r6, r0, r11
+v8m	2bfc	fb55 e308	smmla	r3, r5, r8, lr
+v8m	286d0	fb56 fc17	smmulr	r12, r6, r7
+v8m	43c0	fb59 e11d	smmlar	r1, r9, sp, lr
+v8m	16f0	fb69 100d	smmls	r0, r9, sp, r1
+v8m	33f8	fb6d 471f	smmlsr	r7, sp, pc, r4
+v8m	b564	fb74 a005	usada8	r0, r4, r5, r10
+v8m	9adac	fb7a f500	usad8	r5, r10, r0
+v8m	257c	fb8d 7a06	smull	r7, r10, sp, r6
+v8m	429b0	fb94 fcf1	sdiv	r12, r4, r1
+v8m	4c	fba2 2589	@ <UNDEFINED> instruction: 0xfba22589
+v8m	3f9c	fba3 7a0c	umull	r7, r10, r3, r12
+v8m	143c8	fbb6 fbf4	udiv	r11, r6, r4
+v8m	10530	fbc3 380f	smlal	r3, r8, r3, pc
+v8m	294c	fbc3 7dcc	smlald	r7, sp, r3, r12
+v8m	4b38	fbc4 fbbe	smlaltt	pc, r11, r4, lr
+v8m	d68	fbc8 7886	smlalbb	r7, r8, r8, r6
+v8m	42ec	fbc9 4d9f	smlalbt	r4, sp, r9, pc
+v8m	5308	fbcb f4ae	smlaltb	pc, r4, r11, lr
+v8m	2564	fbce 96d2	smlaldx	r9, r6, lr, r2
+v8m	df4	fbd1 67d3	smlsldx	r6, r7, r1, r3
+v8m	5ae8	fbd4 f8cc	smlsld	pc, r8, r4, r12
+v8m	addc	fbe2 da63	umaal	sp, r10, r2, r3
+v8m	2510	fbef e804	umlal	lr, r8, pc, r4
+v8m	a94	fc0d 6246	@ <UNDEFINED> instruction: 0xfc0d6246
+v8m	3dc	fc20 00e9	stc2	0, cr0, [r0], #-932	@ 0xfffffc5c
+v8m	100cc	fc25 a401	stc2	4, cr10, [r5], #-4
+v8m	b10c	fc3a ef02	ldc2	15, cr14, [r10], #-8
+v8m	690	fc3c e83b	ldc2	8, cr14, [r12], #-236	@ 0xffffff14
+v8m	15c	fc42 1c74	mcrr2	12, 7, r1, r2, cr4
+v8m	604	fc54 e342	mrrc2	3, 4, lr, r4, cr2
+v8m	22614	fc6b 7204	stc2l	2, cr7, [r11], #-16
+v8m	a40	fc6d f217	stc2l	2, cr15, [sp], #-92	@ 0xffffffa4
+v8m	3072c	fc7d 6f04	ldc2l	15, cr6, [sp], #-16
+v8m	480	fc7e 1d78	ldc2l	13, cr1, [lr], #-480	@ 0xfffffe20
+v8m	68c	fc82 f6bd	stc2	6, cr15, [r2], {189}	@ 0xbd
+v8m	24f4	fc8f 9508	stc2	5, cr9, [pc], {8}
+v8m	1060	fc90 a81a	ldc2	8, cr10, [r0], {26}
+v8m	1bc	fc96 8e9f	ldc2	14, cr8, [r6], {159}	@ 0x9f
+v8m	4e04	fca0 a407	stc2	4, cr10, [r0], #28
+v8m	240	fca9 cf78	stc2	15, cr12, [r9], #480	@ 0x1e0
+v8m	b9bc	fcaf 1100	stc2	1, cr1, [pc]	@ 0xb9c0
+v8m	7a1c	fcb3 dd05	ldc2	13, cr13, [r3], #20
+v8m	328	fcb8 3453	ldc2	4, cr3, [r8], #332	@ 0x14c
+v8m	5c0c	fcbe 4800	ldc2	8, cr4, [lr]
+v8m	894	fcc0 9048	stc2l	0, cr9, [r0], {72}	@ 0x48
+v8m	be0	fcc2 1d00	stc2l	13, cr1, [r2], {0}
+v8m	22b0	fcdb 0414	ldc2l	4, cr0, [r11], {20}
+v8m	318	fcdf 9230	ldc2l	2, cr9, [pc], {48}	@ 0x30
+v8m	27c7c	fce5 0600	stc2l	6, cr0, [r5]
+v8m	20c	fced e068	stc2l	0, cr14, [sp], #416	@ 0x1a0
+v8m	9444	fcee 5602	stc2l	6, cr5, [lr], #8
+v8m	ec	fcfc 70ef	ldc2l	0, cr7, [r12], #956	@ 0x3bc
+v8m	7328	fcfd f601	ldc2l	6, cr15, [sp], #4
+v8m	720	fd0c 41a0	stc2	1, cr4, [r12, #-640]	@ 0xfffffd80
+v8m	16c44	fd0d a100	stc2	1, cr10, [sp, #-0]
+v8m	36718	fd18 de04	ldc2	14, cr13, [r8, #-16]
+v8m	268	fd1d c9b6	ldc2	9, cr12, [sp, #-728]	@ 0xfffffd28
+v8m	383c	fd22 6e04	stc2	14, cr6, [r2, #-16]!
+v8m	498	fd2f 2f94	stc2	15, cr2, [pc, #-592]!	@ 0x24c
+v8m	5c08	fd39 9702	ldc2	7, cr9, [r9, #-8]!
+v8m	8b0	fd3f 4fb6	ldc2	15, cr4, [pc, #-728]!	@ 0x5dc
+v8m	2c0	fd41 7dab	stc2l	13, cr7, [r1, #-684]	@ 0xfffffd54
+v8m	f528	fd44 d301	stc2l	3, cr13, [r4, #-4]
+v8m	2738	fd5d 4e02	ldc2l	14, cr4, [sp, #-8]
+v8m	164	fd5f 0922	ldc2l	9, cr0, [pc, #-136]	@ 0xe0
+v8m	ece4	fd6d 4604	stc2l	6, cr4, [sp, #-16]!
+v8m	dc	fd6d 98d7	stc2l	8, cr9, [sp, #-860]!	@ 0xfffffca4
+v8m	74ab4	fd70 2602	ldc2l	6, cr2, [r0, #-8]!
+v8m	19dc	fd76 a376	ldc2l	3, cr10, [r6, #-472]!	@ 0xfffffe28
+v8m	23534	fd84 5e00	stc2	14, cr5, [r4]
+v8m	4cc	fd84 a85b	stc2	8, cr10, [r4, #364]	@ 0x16c
+v8m	613c	fd8a 5007	stc2	0, cr5, [r10, #28]
+v8m	28888	fd9b 2706	ldc2	7, cr2, [r11, #24]
+v8m	4f0	fd9f 9767	ldc2	7, cr9, [pc, #412]	@ 0x690
+v8m	d780	fda4 a504	stc2	5, cr10, [r4, #16]!
+v8m	1b8	fda5 f4b8	stc2	4, cr15, [r5, #736]!	@ 0x2e0
+v8m	f084	fdb5 6101	ldc2	1, cr6, [r5, #4]!
+v8m	3a4	fdb7 7563	ldc2	5, cr7, [r7, #396]!	@ 0x18c
+v8m	17f90	fdcb ff06	stc2l	15, cr15, [r11, #24]
+v8m	2f0	fdcf fe52	stc2l	14, cr15, [pc, #328]	@ 0x43c
+v8m	948	fdd5 e8cb	ldc2l	8, cr14, [r5, #812]	@ 0x32c
+v8m	6164	fdda 2401	ldc2l	4, cr2, [r10, #4]
+v8m	673c	fde5 a207	stc2l	2, cr10, [r5, #28]!
+v8m	744	fde7 73d8	stc2l	3, cr7, [r7, #864]!	@ 0x360
+v8m	2bc	fdf8 b900	ldc2l	9, cr11, [r8]
+v8m	18f40	fdfa 7206	ldc2l	2, cr7, [r10, #24]!
+v8m	484	fdfc 63e6	ldc2l	3, cr6, [r12, #920]!	@ 0x398
+v8m	214	fe05 1751	mcr2	7, 0, r1, cr5, cr1, {2}
+v8m	18	fe18 c23e	mrc2	2, 0, r12, cr8, cr14, {1}
+v8m	12110	fe4b 9a22	vseleq.f32	s19, s22, s5
+v8m	87b8	fe5f 0b80	vselvs.f64	d16, d31, d0
+v8m	189c	fe6d fbac	vselge.f64	d31, d29, d28
+v8m	34	fe6e 9eae	cdp2	14, 6, cr9, cr14, cr14, {5}
+v8m	3b0	fe75 da64	@ <UNDEFINED> instruction: 0xfe75da64
+v8m	1d18	fe7f fa81	vselgt.f32	s31, s31, s2
+v8m	3498	fe89 9aef	vminnm.f32	s18, s19, s31
+v8m	8d530	feb8 ca45	vrinta.f32	s24, s10
+v8m	628f8	feba 6a63	vrintp.f32	s12, s7
+v8m	4c760	febb aa4d	vrintm.f32	s20, s26
+v8m	36adc	febf 3be3	vcvtm.s32.f64	s6, d19
+v8m	e210	febf 8b69	vcvtm.u32.f64	s16, d25
+v8m	15d8	fec7 faa2	vmaxnm.f32	s31, s15, s5
+v8m	775d8	fefc bacc	vcvta.s32.f32	s23, s24
+v8m	13bfc	fefd 5b4d	vcvtn.u32.f64	s11, d13
+v8m	b832c	fefe cbe6	vcvtp.s32.f64	s25, d22
+v8m	20	ffef a751	@ <UNDEFINED> instruction: 0xffefa751

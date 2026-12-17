@@ -793,6 +793,16 @@ boot ROM.
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames
 and deletes files on it, and checks each result.
 
+`emu/disasm.c` disassembles Thumb code for the Cortex-M33 and the Cortex-M0+, writing each
+instruction as GNU objdump does. `ci/disasm-test.sh` runs `picocalc-sim-disasm-dump` over a
+thousand spot checks in `tests/disasm/cases.txt`, then over every 16-bit encoding, 200,000
+pseudo-random 32-bit ones, IT blocks and the RP2350 boot ROMs, and compares the output with digests
+in `tests/disasm/digests.txt`. After changing the disassembler, run
+`tests/disasm/objdump-check.py OBJDUMP build/picocalc-sim-disasm-dump --update` with an objdump that
+knows Arm (`binutils-multiarch` or `arm-none-eabi-objdump`). It compares each of those sets with
+objdump's text, allowing only for instructions the two cores lack, and rewrites both files when
+nothing differs.
+
 `tests/battery` prints the battery level the keyboard controller reports once a second, and
 `ci/battery-test.sh` checks that it holds still by default, runs down and charges at the rate
 `--battery-life` sets, stops at empty, and carries on from where it was across a restart.

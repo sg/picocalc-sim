@@ -60,6 +60,7 @@ add_library(picocalc_sim_objs OBJECT
     emu/cyw43.c
     emu/dcp.c
     emu/devices.c
+    emu/disasm.c
     emu/dma.c
     emu/dw_i2c.c
     emu/gpio.c
@@ -153,3 +154,8 @@ if(WIN32)
 endif()
 
 add_subdirectory(tools/mkcard)
+
+# Runs the disassembler over files and generated encodings for ci/disasm-test.sh.
+add_executable(picocalc-sim-disasm-dump tests/disasm/disasm-dump.c emu/disasm.c)
+target_include_directories(picocalc-sim-disasm-dump PRIVATE emu)
+target_compile_options(picocalc-sim-disasm-dump PRIVATE -Wall -Wextra -Wno-unused-parameter)
