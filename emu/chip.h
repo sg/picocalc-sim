@@ -802,6 +802,9 @@ bool rp2350_load_rom(chip_t *m, const char *spec, char *err, size_t errlen);
 const uint8_t *rp2350_builtin_rom(const char *spec);
 void rom_hle(cpu_t *c, unsigned n);
 void rom_core_start(cpu_t *c);
+// The partition in flash's partition table that a UF2 of this family is written into, found by
+// following the block loop at the start of flash as the boot ROM does.
+bool rom_uf2_partition(chip_t *m, uint32_t family, uint32_t *start, uint32_t *size);
 
 // The flash behind QMI chip select 0 or the RP2040's SSI, a byte at a time.
 void flash_dev_select(chip_t *m, bool selected);

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "chip.h"
+#include "uf2.h"
 
 // A replacement for the RP2350 boot ROM. The ROM image holds the well-known header, a vector
 // table and one stub per API function; each stub is an undefined instruction whose number the
@@ -335,20 +336,20 @@ typedef struct {
 
 static ptable_t pt;
 
-static void parse_partition_table(region_t *rg, block_t *b)
+static void parse_partition_table(region_t *rg, block_t *b, ptable_t *t)
 {
-    memset(&pt, 0, sizeof(pt));
-    pt.loaded = true;
+    memset(t, 0, sizeof(*t));
+    t->loaded = true;
     if (!b || !b->partition_table)
         return;
     uint32_t q = b->pt_item;
     uint32_t hdr = rgn32(rg, q);
     int count = (int)((hdr >> 24) & 0x0f);
-    pt.present = true;
-    pt.unpartitioned_flags = rgn32(rg, q + 4);
+    t->present = true;
+    t->unpartitioned_flags = rgn32(rg, q + 4);
     q += 8;
     for (int i = 0; i < count && i < 16; i++) {
-        partition_t *p = &pt.p[i];
+        partition_t *p = &t->p[i];
         p->loc = rgn32(rg, q);
         p->flags = rgn32(rg, q + 4);
         q += 8;
@@ -372,7 +373,7 @@ static void parse_partition_table(region_t *rg, block_t *b)
             q += (len + 1 + 3) & ~3u;
         }
     }
-    pt.count = count;
+    t->count = count;
 }
 
 static uint32_t part_start(const partition_t *p)
@@ -392,9 +393,41 @@ static void load_pt_from_flash(chip_t *m)
     block_t image, ptb;
     memset(&ptb, 0, sizeof(ptb));
     if (find_blocks(&rg, &image, &ptb) && ptb.partition_table)
-        parse_partition_table(&rg, &ptb);
+        parse_partition_table(&rg, &ptb, &pt);
     else
-        parse_partition_table(&rg, NULL);
+        parse_partition_table(&rg, NULL, &pt);
+}
+
+bool rom_uf2_partition(chip_t *m, uint32_t family, uint32_t *start, uint32_t *size)
+{
+    uint32_t accepts_bit;
+    switch (family) {
+    case UF2_FAMILY_RP2040: accepts_bit = 1u << 14; break;
+    case UF2_FAMILY_DATA: accepts_bit = 1u << 16; break;
+    case UF2_FAMILY_RP2350_ARM_S: accepts_bit = 1u << 17; break;
+    case UF2_FAMILY_RP2350_RISCV: accepts_bit = 1u << 18; break;
+    case UF2_FAMILY_RP2350_ARM_NS: accepts_bit = 1u << 19; break;
+    default: return false;
+    }
+    region_t rg = {m, true, 0, m->flash_size};
+    block_t image, ptb;
+    memset(&ptb, 0, sizeof(ptb));
+    if (!find_blocks(&rg, &image, &ptb) || !ptb.partition_table)
+        return false;
+    ptable_t t;
+    parse_partition_table(&rg, &ptb, &t);
+    for (int i = 0; i < t.count && i < 16; i++) {
+        const partition_t *p = &t.p[i];
+        bool accepts = (p->flags & accepts_bit) != 0;
+        for (int k = 0; k < p->nfamilies; k++)
+            accepts |= p->families[k] == family;
+        if (accepts) {
+            *start = part_start(p);
+            *size = part_end(p) - part_start(p);
+            return true;
+        }
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -572,7 +605,7 @@ static void boot_core0(cpu_t *c)
     memset(&ptb, 0, sizeof(ptb));
     bool found = find_blocks(&whole, &image, &ptb);
     if (found && ptb.partition_table)
-        parse_partition_table(&whole, &ptb);
+        parse_partition_table(&whole, &ptb, &pt);
     if (found && image.image_def) {
         atrans_identity(m);
         if (try_launch_region(c, &whole, XIP_BASE, false))

@@ -111,8 +111,12 @@ cp picocalc-app.uf2 another-app.uf2 sd_files/pico2-apps/
 ```
 
 With no app in flash the loader opens its menu; choosing a UF2 flashes it into the app partition and
-boots it. Later runs (`./picocalc-sim` with no UF2) boot the app directly. For the menu instead,
-choose Machine › Restart + F1, which holds F1 for the first 3 seconds after power-on. By hand, hold
+boots it. Later runs (`./picocalc-sim` with no UF2) boot the app directly. On RP2350 boards an app's
+UF2 or ELF file given on the command line, or dropped on the window, also goes into the app partition
+and leaves the loader in place, as copying it to a Pico 2's BOOTSEL drive does. On the Pico and Pico W
+it replaces the boot stage uf2loader puts at the start of flash, as on a real board, so the app starts
+without the loader until `bootloader_pico.uf2` is written again. For the menu instead, choose
+Machine › Restart + F1, which holds F1 for the first 3 seconds after power-on. By hand, hold
 F1 (or Up) while choosing Machine › Restart (power cycle), as when switching the PicoCalc on with it
 held, or press F12 and hold F1 straight after; held before F12, the key reaches the running app, not
 the loader. The RP2040 build works the same way, with `BOOT2040.UF2`, a `pico1-apps` folder
@@ -705,6 +709,11 @@ which must be refused, and then the whole file, which must replace it.
 `tests/elf` starts, prints whether it is in flash or RAM, and locks up inside `stop_here`.
 `ci/elf-test.sh` runs its ELF files, built for flash and for RAM, and checks that each starts, that
 the lockup is reported inside `stop_here`, and that the flash one reaches the same state as its UF2.
+
+`ci/partition-test.sh` writes a stand-in for uf2loader's first stage, whose partition table is in a
+second block beyond the first 4 KB of flash as uf2loader's is, then writes tests/elf's app over it as
+a UF2 and as an ELF file. It checks that the app lands in the app partition, that the loader is
+left as it was, and that the app boots from the partition on Raspberry Pi's ROM and the stand-in.
 
 `tests/gdb` counts in a loop until a debugger sets `release`, then prints it and stops at a BKPT.
 `ci/gdb-test.sh` runs it on the Pico 2 and the Pico with the GDB server on, and `ci/gdb-client.py`

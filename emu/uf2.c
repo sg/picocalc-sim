@@ -213,62 +213,6 @@ const char *uf2_board_hint(const uf2_file_t *f)
     return NULL;
 }
 
-// The partition a UF2 of this family lands in, by the partition table already in flash.
-static bool target_partition(chip_t *m, uint32_t family, uint32_t *start, uint32_t *size)
-{
-    uint32_t bit;
-    switch (family) {
-    case UF2_FAMILY_RP2040: bit = 1u << 14; break;
-    case UF2_FAMILY_ABSOLUTE: return false;
-    case UF2_FAMILY_DATA: bit = 1u << 16; break;
-    case UF2_FAMILY_RP2350_ARM_S: bit = 1u << 17; break;
-    case UF2_FAMILY_RP2350_RISCV: bit = 1u << 18; break;
-    case UF2_FAMILY_RP2350_ARM_NS: bit = 1u << 19; break;
-    default: return false;
-    }
-    for (uint32_t off = 0; off < 0x1000; off += 4) {
-        if (rd32le(m->flash + off) != 0xffffded3u)
-            continue;
-        uint32_t q = off + 4;
-        for (int n = 0; n < 64 && q + 8 < 0x1400; n++) {
-            uint32_t hdr = rd32le(m->flash + q);
-            unsigned type = hdr & 0xff;
-            uint32_t sz = (type & 0x80) ? (hdr >> 8) & 0xffff : (hdr >> 8) & 0xff;
-            if ((type & 0x7f) == 0x7f || !sz)
-                break;
-            if (type == 0x0a) {
-                int count = (int)((hdr >> 24) & 0x0f);
-                uint32_t p = q + 8;
-                for (int i = 0; i < count; i++) {
-                    uint32_t loc = rd32le(m->flash + p), flags = rd32le(m->flash + p + 4);
-                    p += 8;
-                    if (flags & 1)
-                        p += 8;
-                    int nfam = (int)((flags >> 7) & 3);
-                    bool accepts = (flags & bit) != 0;
-                    for (int k = 0; k < nfam; k++) {
-                        if (rd32le(m->flash + p) == family)
-                            accepts = true;
-                        p += 4;
-                    }
-                    if (flags & (1u << 12)) {
-                        uint32_t len = rd32le(m->flash + p) & 0x7f;
-                        p += (len + 1 + 3) & ~3u;
-                    }
-                    if (accepts) {
-                        *start = (loc & 0x1fff) * 0x1000;
-                        *size = (((loc >> 13) & 0x1fff) + 1) * 0x1000 - *start;
-                        return true;
-                    }
-                }
-                return false;
-            }
-            q += sz * 4;
-        }
-    }
-    return false;
-}
-
 bool uf2_program(chip_t *m, const uf2_file_t *f, char *err, size_t errlen)
 {
     if (f->family == UF2_FAMILY_RP2040 && !m->rp2040) {
@@ -332,7 +276,7 @@ bool uf2_program(chip_t *m, const uf2_file_t *f, char *err, size_t errlen)
     }
     uint32_t pstart = 0, psize = m->flash_size;
     // The RP2040 has no partition table; images land where their addresses say.
-    bool in_partition = !m->rp2040 && target_partition(m, f->family, &pstart, &psize);
+    bool in_partition = !m->rp2040 && rom_uf2_partition(m, f->family, &pstart, &psize);
     static uint8_t erased[4096];
     memset(erased, 0, sizeof(erased));
     for (size_t i = 0; i < f->count; i++) {
