@@ -391,6 +391,8 @@ typedef struct debug {
     // The debuggers attached, a bit for each.
     unsigned clients;
     atomic_bool halt_req;
+    // A watch or device event that is set to halt has fired with no one core to stop at once.
+    atomic_bool stop_req;
     atomic_bool halt_after_reset; // vector catch, for the next reset only
     // Nonzero while the machine is halted: the signal the stop is reported to the debugger with.
     atomic_int halted;
@@ -399,6 +401,7 @@ typedef struct debug {
     int nbp;
     uint32_t bp[DEBUG_MAX_BREAKPOINTS];
     uint8_t bp_owners[DEBUG_MAX_BREAKPOINTS];
+    uint32_t bp_hits[DEBUG_MAX_BREAKPOINTS];
 } debug_t;
 
 struct chip {
@@ -532,6 +535,11 @@ struct chip {
     uint64_t blocks_built;
     // Set when every translated block must go, at the next point where none is running.
     bool code_flush;
+    // Whether a debugger has a data watch set, so the slow memory paths look at each access, and a
+    // fault stop, so taking a fault halts the machine.
+    bool watching, fault_stop;
+    // The DMA channel making the access in progress, for a watch to report.
+    int dma_ch;
     uint32_t xip_stream_addr, xip_stream_ctr;
     uint32_t xip_tag[2048][2];
     uint8_t xip_lru[2048];

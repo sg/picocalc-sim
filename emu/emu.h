@@ -134,6 +134,9 @@ struct cpu {
     // instruction run rather than stopping it again at once.
     bool dbg_resumed;
     uint32_t dbg_resume_pc;
+    // The address of the instruction running, which a data watch reports as the one that made the
+    // access; r15 already holds the next one's by then.
+    uint32_t cur_pc;
 
     chip_t *m;
 };

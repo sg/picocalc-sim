@@ -9,6 +9,7 @@
 #include "picocalc-sim/port.h"
 
 #include "picocalc-sim/bus.h"
+#include "picocalc-sim/debugger.h"
 #include "picocalc-sim/devices.h"
 #include "picocalc-sim/sim.h"
 
@@ -45,6 +46,9 @@ struct sdcard {
     uint32_t next_block;
     uint8_t wbuf[BLOCK + 2];
     int wpos;
+    // The block the transfer in progress read or wrote, for the debugger's stops, which are told once
+    // the card's lock is let go: -1 for none.
+    int64_t dbg_read, dbg_wrote;
 };
 
 static uint8_t crc7(const uint8_t *p, int n)
@@ -104,6 +108,7 @@ static bool read_block(sdcard_t *sd, uint32_t block, uint8_t *buf)
 {
     if (block >= sd->blocks)
         return false;
+    sd->dbg_read = block;
     ssize_t n = pread(sd->fd, buf, BLOCK, (int64_t)block * BLOCK);
     if (n < 0)
         return false;
@@ -258,6 +263,8 @@ static void write_data_byte(sdcard_t *sd, uint8_t mosi)
         return;
     bool ok = sd->next_block < sd->blocks &&
               pwrite(sd->fd, sd->wbuf, BLOCK, (int64_t)sd->next_block * BLOCK) == BLOCK;
+    if (ok)
+        sd->dbg_wrote = sd->next_block;
     sd->next_block++;
     out_reset(sd);
     // Data response token: 010 accepted, 110 write error.
@@ -276,6 +283,7 @@ static uint8_t sd_xfer(void *ctx, uint8_t mosi)
     }
 
     uint8_t miso = 0xff;
+    sd->dbg_read = sd->dbg_wrote = -1;
     if (sd->out_pos < sd->out_len) {
         miso = sd->out[sd->out_pos++];
     } else if (sd->busy_bytes > 0) {
@@ -314,7 +322,12 @@ static uint8_t sd_xfer(void *ctx, uint8_t mosi)
         }
         break;
     }
+    int64_t rd = sd->dbg_read, wr = sd->dbg_wrote;
     pthread_mutex_unlock(&sd->lock);
+    if (rd >= 0)
+        picocalc_sim_dbg_sd_block(false, (uint32_t)rd);
+    if (wr >= 0)
+        picocalc_sim_dbg_sd_block(true, (uint32_t)wr);
     return miso;
 }
 

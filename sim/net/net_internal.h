@@ -27,6 +27,8 @@ void net_send_udp(uint32_t src, uint16_t sport, uint32_t dst, uint16_t dport, co
 void net_fix_checksums(uint8_t *pkt, size_t len);
 // Where a destination the firmware names lives on the host: the gateway is the host itself.
 uint32_t net_host_addr(uint32_t ip);
+// The name the firmware last looked up that gave ip, or NULL.
+const char *net_dns_name(uint32_t ip);
 // How the firmware should see a host address: loopback becomes the gateway.
 uint32_t net_guest_addr(uint32_t ip);
 void net_set_nodelay(sock_t s);

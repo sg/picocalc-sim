@@ -311,11 +311,15 @@ nc 127.0.0.1 4000
 the Pico's SWD pins, with OpenOCD behind it, would be. GDB built for Arm (`gdb-multiarch` or
 `arm-none-eabi-gdb`), or an IDE that runs it, connects with `target remote :PORT`, which halts both
 cores. The server listens on 127.0.0.1 unless ADDR is given (`*` for all interfaces). Each core is a
-thread, core 0 thread 1 and core 1 thread 2, and they halt and run together. Breakpoints, stepping,
-Ctrl+C, the registers (on the RP2350 the FPU's and the Secure and Non-secure stack pointers too),
-memory as the selected core sees it, its SIO and PPB included, and `load`, which writes an ELF file
-into flash, all work. `monitor reset halt` resets the chip as the reset button does and halts both
-cores at the boot ROM's first instruction, and `monitor reset` lets it run on. GDB shows the
+thread, core 0 thread 1 and core 1 thread 2, and they halt and run together. Breakpoints,
+watchpoints (`watch`, `rwatch` and `awatch`), stepping, Ctrl+C, the registers (on the RP2350 the
+FPU's and the Secure and Non-secure stack pointers too), memory as the selected core sees it, its
+SIO and PPB included, and `load`, which writes an ELF file into flash, all work. A watchpoint stops
+the core once the instruction that made the access has finished, as the chip's own watchpoints do,
+and GDB then steps one more instruction before it shows the old and new values. `monitor reset halt` resets
+the chip as the reset button does and halts both cores at the boot ROM's first instruction, and
+`monitor reset` lets it run on. `monitor` also takes the [stop commands](#breakpoints-and-stops),
+such as `monitor on fault`, `monitor on sd-write log`, `monitor stops` or `monitor events`. GDB shows the
 registers it read before a reset until `maintenance flush register-cache` (`flushregs` in older
 versions). While GDB is connected a BKPT instruction halts the core at the BKPT, as a probe does,
 rather than raising a HardFault; `set $pc = $pc + 2` moves past it. GDB stays connected while the
@@ -353,6 +357,9 @@ comments say what GDB shows:
 (gdb) info registers pc sp lr
 (gdb) thread 2                       # core 1, still waiting in the boot ROM
 (gdb) thread 1
+(gdb) delete
+(gdb) watch {unsigned}&counter       # Hardware watchpoint 2
+(gdb) continue                       # Old value = 0, New value = 1, back in main ()
 (gdb) delete
 (gdb) continue                       # then Ctrl+C a few seconds later: SIGINT ... in sleep_until ()
 (gdb) set {unsigned}&release = 42
@@ -393,9 +400,9 @@ Debug › Debugger opens a window on the machine that needs no toolchain or GDB:
 running, disassembled as objdump writes it, the registers, memory, and how each peripheral is set
 up. Opening it only watches: the machine runs on, the window reads it ten times a second, and a BKPT
 raises a HardFault as it does with nothing attached. Halt (F5), Step (F11), Step over (F10) or
-setting a breakpoint makes the window the machine's debugger, as GDB is once it connects, so a BKPT
-halts the machine instead. Detach, or closing the window, clears the window's breakpoints and lets
-the machine run.
+setting a breakpoint or a stop makes the window the machine's debugger, as GDB is once it connects,
+so a BKPT halts the machine instead. Detach, or closing the window, clears the window's breakpoints
+and stops and lets the machine run.
 
 - **Code**: the instructions around the selected core's pc, with function names when an ELF file
   was loaded, the function each branch goes to and the value each literal load reads. Clicking left
@@ -407,12 +414,65 @@ the machine run.
 - **Memory**: 16 bytes a line as the selected core sees it, its SIO and PPB included. Reading
   memory here changes nothing in the machine: a peripheral register whose read would take something
   from it, such as a FIFO or a spinlock, shows as ?? instead. Clicking a byte changes it, except in
-  flash, which changes only when a UF2 is flashed.
+  flash, which changes only when a UF2 is flashed, and right-clicking it sets a watch on its writes.
 - **Peripherals**: a view each for the cores (mode, stacks, pending and active exceptions, SysTick
   and the fault registers), interrupts, GPIO, UART, SPI, I2C, PIO (with each state machine's
   program disassembled), DMA, PWM, timers, clocks, resets, the watchdog, SIO, ADC and USB, decoded
   into rates, pins and modes. PIO state machines, DMA channels and PWM slices that are still as
   reset are left out.
+- **Breakpoints**: every breakpoint and stop the window has set, with how many times each was hit,
+  a form above the list to add one, and Events below it, the hits in order with the emulated time
+  of each.
+
+#### Breakpoints and stops
+
+Besides breakpoints on code, the machine can halt, or only log, when one of these happens:
+
+- **Data watch**: a core or a DMA channel writes or reads (or either) the bytes at an address, a
+  register's value or a variable from the ELF file, which is watched over its whole size; anything
+  else is watched over 4 bytes unless a length is given. A watch can wait for a write that changes
+  the value, or for the watched bytes (4 at most) to hold a given value. A core stops just after the
+  instruction that made the access, and the status line says who made it, from where, and the old
+  and new values, such as `core 0 wrote 4 bytes at 200007e8 (counter): 00000013 -> 00000014, by
+  100001e6 (count+0x6)`.
+- **SD card write** or **read**: the card is written or read, at any block or within the blocks
+  given. Block numbers count from the start of the card, so the FAT and directory blocks show
+  which file a firmware is changing.
+- **Network connect**: the firmware opens a TCP connection to the host and port given, either one
+  left out for any. A host is an IP address or a name the firmware looked up, which also matches
+  names ending in it: `example.com` matches `www.example.com`.
+- **Fault**: a core takes a fault, saying which (a BusFault escalated to HardFault, for one) and
+  why, or locks up.
+
+A stop that is set to log adds a line to Events and lets the firmware run on. A stop on anything
+other than a core's own access (a DMA channel's access, the SD card, the network or a lockup)
+halts the machine within a microsecond of emulated time, so the code shown may be up to a few
+hundred instructions past the moment of the event. Memory in the same 64 KB as a data watch is
+reached by a slower path while the watch is set, and translated code is thrown away when a watch is
+set or cleared, so firmware may run more slowly while watched.
+
+An SD card write stop and a code breakpoint catch different moments of a file write. The stop
+watches the card itself: it fires when a 512-byte block reaches the card, which tells you what
+actually changed on the card, but file libraries such as FatFs keep data in memory and send it
+later, so a block may arrive at `f_sync` or `f_close` rather than at the app's `f_write`. A code
+breakpoint on the write function (`f_write`, say) stops at the call itself, with its arguments in
+the registers, but needs the firmware loaded from its ELF file for the function's name. A network
+connect stop is similar: it fires when the firmware's TCP connection request leaves the emulated
+WiFi chip, after the app's own connect call; a breakpoint on that call stops at the call.
+The window, the script's `debug` commands and GDB's `monitor` share these commands for stops:
+
+```
+watch ADDRESS [LENGTH] [write|read|access] [changes|=VALUE] [log]
+unwatch ADDRESS|all
+on sd-write|sd-read [FIRST [LAST]] [log]
+on net-connect [HOST][:PORT] [log]
+on fault [log]
+off sd-write|sd-read|net-connect|fault|all
+remove N          stops          events [FILE]
+```
+
+`stops` lists them, numbered for `remove`, with their hits; `events` lists the events, or writes
+them to FILE.
 
 The window and GDB can be attached together. Either one halts and runs both cores, each keeps its
 own breakpoints, and the machine runs again only when the last of them detaches.
@@ -608,11 +668,15 @@ its baud rate. `quit N` sets the exit code.
 
 `debug` does what the [Debugger](#debugger) window does: `debug halt`, `debug run` and `debug
 detach`; `debug step` and `debug over`, with the core (0 unless given); `debug break ADDRESS` and
-`debug clear ADDRESS`; `debug write ADDRESS VALUE`, which writes VALUE (decimal, or hex after 0x)
-as a 32-bit word; `debug wait MS`, which waits up to that long (5000 ms unless given) for the
-machine to halt; and `debug dump FILE [ADDRESS LENGTH]`, which saves what the window shows as text,
-with that much memory as well. An address is hex, a register or a symbol from the ELF file, with an
-optional `+` or `-` offset. A command that cannot be done is logged with its line number.
+`debug clear ADDRESS`; `debug write ADDRESS VALUE`, which writes VALUE (decimal, or hex after 0x) as
+a 32-bit word; `debug wait MS`, which waits up to that long (5000 ms unless given) for the machine
+to halt; and `debug dump FILE [ADDRESS LENGTH]`, which saves what the window shows as text, with
+that much memory as well. `debug set REGISTER VALUE` changes a register of core 0 while the machine
+is halted, VALUE as for `debug write`, such as `debug set pc 0xf0000000`. The [stop
+commands](#breakpoints-and-stops) follow `debug` too, as in `debug watch counter 4 write log` or
+`debug on sd-write`; `debug stops`, and `debug events` with no file, write to the log. An address is
+hex, a register or a symbol from the ELF file, with an optional `+` or `-` offset. A command that
+cannot be done is logged with its line number.
 
 ## How it works
 
@@ -909,7 +973,10 @@ Not emulated yet, or not faithfully:
   RP2040. A RAM image the ROM jumps to straight after reset finds XIP not yet set up, and its
   flash reads give zeros; what a real RP2040 returns there is unverified.
 - **RISC-V** images for the RP2350 are not supported.
-- **GDB** has breakpoints but no watchpoints, and no semihosting. While GDB has the cores halted the
+- **Data watches** see the cores' and DMA's loads and stores, but not instruction fetches, the USB
+  controller's use of its own RAM, or flash programmed through the boot ROM. Network stops see TCP
+  connections the firmware opens, not UDP.
+- **GDB** has no semihosting. While GDB has the cores halted the
   whole machine stands still, where on the chip only the timers and the watchdog pause for a
   debugger and the other peripherals run on. A step never enters an interrupt handler: interrupts
   that become due wait until the cores run again.

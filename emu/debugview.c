@@ -74,7 +74,10 @@ void picocalc_sim_dbg_status(picocalc_sim_dbg_status_t *s)
     }
     if (m) {
         s->rp2040 = m->rp2040;
-        if (s->halted)
+        const char *stop = debug_stop_reason();
+        if (s->halted && stop)
+            snprintf(s->stop, sizeof(s->stop), "%s", stop);
+        else if (s->halted)
             s->why = halt_reason(m, s->stop_core);
     }
     picocalc_sim_machine_unlock();
@@ -225,6 +228,14 @@ int picocalc_sim_dbg_registers(int core, picocalc_sim_dbg_reg_t *regs, int max)
 bool picocalc_sim_dbg_write_register(int core, int id, uint32_t value)
 {
     return debug_write_reg(core, id, value);
+}
+
+bool picocalc_sim_dbg_set_register(int core, const char *name, uint32_t value)
+{
+    for (size_t i = 0; i < sizeof(core_regs) / sizeof(core_regs[0]); i++)
+        if (!strcmp(name, core_regs[i].name))
+            return picocalc_sim_dbg_write_register(core, core_regs[i].id, value);
+    return false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1402,7 +1413,9 @@ bool picocalc_sim_dbg_dump(const char *path, uint32_t addr, size_t len)
     picocalc_sim_dbg_status(&st);
     fprintf(f, "%s, %s", st.ready ? (st.rp2040 ? "RP2040" : "RP2350") : "no machine",
             st.halted ? "halted" : "running");
-    if (st.halted)
+    if (st.halted && st.stop[0])
+        fprintf(f, ": %s", st.stop);
+    else if (st.halted)
         fprintf(f, " by core %d%s%s", st.stop_core, st.why ? " at a " : "", st.why ? st.why : "");
     fprintf(f, "\nwindow %s, GDB %s\n", st.attached ? "attached" : "watching", st.gdb ? "attached" : "not attached");
     static picocalc_sim_dbg_reg_t regs[64];

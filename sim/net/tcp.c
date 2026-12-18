@@ -12,6 +12,7 @@
 #include "lwip/tcp.h"
 #include "lwip/timeouts.h"
 
+#include "picocalc-sim/debugger.h"
 #include "picocalc-sim/sim.h"
 
 // The firmware's TCP connections end at lwIP, running here as the far end of each one, and are
@@ -433,6 +434,7 @@ static void start_outbound(uint8_t *pkt, size_t len, uint32_t dst, uint16_t spor
     c->state = C_CONNECTING;
     memcpy(c->syn, pkt, len);
     c->syn_len = len;
+    picocalc_sim_dbg_net_connect(dst, dport, net_dns_name(dst));
 }
 
 static void rewrite_to_local(conn_t *c, uint8_t *pkt, size_t len)

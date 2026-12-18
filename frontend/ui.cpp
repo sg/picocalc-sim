@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cfloat>
+#include <cstdarg>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -2493,6 +2494,13 @@ struct debugger_t {
     bool edit_focus = false;
     uint32_t edit_byte = 0;
     std::string edit_text;
+    std::vector<picocalc_sim_dbg_stop_t> stops;
+    std::vector<picocalc_sim_dbg_hit_t> hits;
+    uint64_t hit_seq = 0;
+    // The Breakpoints tab's form for adding a stop.
+    int add_kind = 1, add_access = 0, add_cond = 0;
+    bool add_log = false;
+    std::string add_where, add_len, add_value, add_first, add_last;
 } dbgw;
 
 uint32_t debugger_reg(const char *name)
@@ -2532,6 +2540,16 @@ void debugger_read()
         n = picocalc_sim_dbg_view(dbgw.view, dbgw.rows.data(), n);
     }
     dbgw.rows.resize((size_t)std::min(n, (int)dbgw.rows.size()));
+    static picocalc_sim_dbg_stop_t stops[128];
+    n = std::min(picocalc_sim_dbg_stops(stops, 128), 128);
+    dbgw.stops.assign(stops, stops + n);
+    static picocalc_sim_dbg_hit_t hits[256];
+    while ((n = picocalc_sim_dbg_hits(dbgw.hit_seq, hits, 256)) > 0) {
+        dbgw.hits.insert(dbgw.hits.end(), hits, hits + n);
+        dbgw.hit_seq = hits[n - 1].seq;
+    }
+    if (dbgw.hits.size() > 2048)
+        dbgw.hits.erase(dbgw.hits.begin(), dbgw.hits.end() - 2048);
 }
 
 // Remembers the registers before the machine moves on, so that those it changes stand out after.
@@ -2554,6 +2572,23 @@ void debugger_toggle_bp(uint32_t addr)
     if (!picocalc_sim_dbg_breakpoint(addr, !debugger_has_bp(addr)))
         dbgw.message = "No room for another breakpoint.";
     dbgw.stale = true;
+}
+
+// Gives a stop command as the window, saying why it failed if it did.
+bool debugger_stop_command(const char *fmt, ...)
+{
+    char line[512], out[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    bool ok = picocalc_sim_dbg_command(line, out, sizeof(out));
+    if (ok)
+        dbgw.message.clear();
+    else
+        dbgw.message = out;
+    dbgw.stale = true;
+    return ok;
 }
 
 // Reads an address the user typed, saying why one could not be used.
@@ -2615,12 +2650,14 @@ void debugger_toolbar()
             picocalc_sim_dbg_detach();
             dbgw.stale = true;
         }
-        tip("Takes away this window's breakpoints, lets the machine run, and makes a BKPT raise a "
-            "HardFault again");
+        tip("Takes away this window's breakpoints and stops, lets the machine run, and makes a BKPT raise "
+            "a HardFault again");
     }
 
     if (!st.ready) {
         ImGui::TextUnformatted("No machine is running.");
+    } else if (st.halted && st.stop[0]) {
+        ImGui::TextWrapped("Halted: %s", st.stop);
     } else if (st.halted) {
         const char *at = strstr(st.core[st.stop_core], " at ");
         at = at ? at + 4 : st.core[st.stop_core];
@@ -2634,8 +2671,8 @@ void debugger_toolbar()
     if (st.attached)
         note("Attached as the machine's debugger: a BKPT halts the machine.");
     else
-        note("Watching: a BKPT raises a HardFault. Halting, stepping or setting a breakpoint makes this window "
-             "the machine's debugger.");
+        note("Watching: a BKPT raises a HardFault. Halting, stepping or setting a breakpoint or stop makes this "
+             "window the machine's debugger.");
     if (st.gdb)
         note("A debugger on the GDB server is attached too.");
     if (!dbgw.message.empty()) {
@@ -2835,7 +2872,8 @@ void debugger_memory()
         dbgw.stale = true;
     }
     ImGui::SameLine();
-    note("Click a byte to change it. Registers that a read would change, such as a FIFO's, show as ??.");
+    note("Click a byte to change it, or right-click it to watch it. Registers that a read would change, such as a "
+         "FIFO's, show as ??.");
     ImGui::BeginChild("bytes", ImVec2(0, 0), ImGuiChildFlags_Borders);
     float line = ImGui::GetTextLineHeightWithSpacing();
     int rows = std::clamp((int)(ImGui::GetContentRegionAvail().y / line), 1, 64);
@@ -2859,6 +2897,19 @@ void debugger_memory()
                     snprintf(hex, sizeof(hex), "%02x", dbgw.mem[i]);
                     dbgw.edit_text = hex;
                     ImGui::OpenPopup("byte");
+                }
+                if (ImGui::BeginPopupContextItem()) {
+                    uint32_t addr = base + (uint32_t)b;
+                    // A word watch for an aligned word, since most variables are one.
+                    int len = addr % 4 ? 1 : 4;
+                    char label[48];
+                    snprintf(label, sizeof(label), "Halt on writes to %08x (%d byte%s)", addr, len, len > 1 ? "s" : "");
+                    bool halt = ImGui::MenuItem(label);
+                    snprintf(label, sizeof(label), "Log writes to %08x (%d byte%s)", addr, len, len > 1 ? "s" : "");
+                    bool log = ImGui::MenuItem(label);
+                    if (halt || log)
+                        debugger_stop_command("watch %08x %d write%s", addr, len, log ? " log" : "");
+                    ImGui::EndPopup();
                 }
             } else {
                 ImGui::TextDisabled("??");
@@ -2951,6 +3002,239 @@ void debugger_peripherals()
     ImGui::EndChild();
 }
 
+const char *const stop_kinds[] = {"Code breakpoint", "Data watch", "SD card write", "SD card read", "Network connect",
+                                  "Fault"};
+
+// Composes the command for what the form holds and adds the stop.
+void debugger_add_stop()
+{
+    auto trim = [](const std::string &s) {
+        size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t");
+        return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+    };
+    std::string where = trim(dbgw.add_where), len = trim(dbgw.add_len), value = trim(dbgw.add_value);
+    std::string first = trim(dbgw.add_first), last = trim(dbgw.add_last);
+    const char *log = dbgw.add_log ? " log" : "";
+    switch (dbgw.add_kind) {
+    case 0: {
+        uint32_t addr;
+        if (!debugger_address(where, &addr))
+            return;
+        if (debugger_has_bp(addr & ~1u))
+            dbgw.message = "There is a breakpoint there already.";
+        else
+            debugger_toggle_bp(addr & ~1u);
+        break;
+    }
+    case 1: {
+        if (where.empty()) {
+            dbgw.message = "A watch needs an address, register or variable.";
+            return;
+        }
+        static const char *const access[] = {"write", "read", "access"};
+        std::string cond = dbgw.add_cond == 1 ? " changes" : dbgw.add_cond == 2 ? " =" + value : "";
+        debugger_stop_command("watch %s %s %s%s%s", where.c_str(), len.c_str(), access[dbgw.add_access], cond.c_str(),
+                              log);
+        break;
+    }
+    case 2:
+    case 3:
+        if (first.empty() && !last.empty()) {
+            dbgw.message = "Give the first block as well as the last.";
+            return;
+        }
+        debugger_stop_command("on %s %s %s%s", dbgw.add_kind == 2 ? "sd-write" : "sd-read", first.c_str(), last.c_str(),
+                              log);
+        break;
+    case 4: {
+        std::string to = where + (len.empty() ? "" : ":" + len);
+        debugger_stop_command("on net-connect %s%s", to.c_str(), log);
+        break;
+    }
+    case 5:
+        debugger_stop_command("on fault%s", log);
+        break;
+    }
+}
+
+void debugger_add_form()
+{
+    float em = ImGui::GetFontSize();
+    ImGui::SetNextItemWidth(10 * em);
+    if (ImGui::Combo("##kind", &dbgw.add_kind, stop_kinds, IM_ARRAYSIZE(stop_kinds))) {
+        dbgw.add_where.clear();
+        dbgw.add_len.clear();
+    }
+    switch (dbgw.add_kind) {
+    case 0:
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(16 * em);
+        ImGui::InputTextWithHint("##where", "address or function", &dbgw.add_where);
+        break;
+    case 1:
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(14 * em);
+        ImGui::InputTextWithHint("##where", "address or variable", &dbgw.add_where);
+        tip("An address, register or variable. A variable is watched over its whole size, anything else over 4 "
+            "bytes, unless a length is given");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(4 * em);
+        ImGui::InputTextWithHint("##len", "bytes", &dbgw.add_len, ImGuiInputTextFlags_CharsDecimal);
+        tip("How many bytes to watch");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(7 * em);
+        ImGui::Combo("##access", &dbgw.add_access, "Write\0Read\0Read or write\0");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(8 * em);
+        ImGui::Combo("##cond", &dbgw.add_cond, "Any value\0Value changes\0Value is\0");
+        tip("Value changes ignores a write of the value already there; Value is waits for a write that leaves the "
+            "watched bytes (up to 4) holding the value given");
+        if (dbgw.add_cond == 2) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(6 * em);
+            ImGui::InputTextWithHint("##value", "0x2a or 42", &dbgw.add_value);
+        }
+        break;
+    case 2:
+    case 3:
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(7 * em);
+        ImGui::InputTextWithHint("##first", "first block", &dbgw.add_first, ImGuiInputTextFlags_CharsDecimal);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(7 * em);
+        ImGui::InputTextWithHint("##last", "last block", &dbgw.add_last, ImGuiInputTextFlags_CharsDecimal);
+        tip("Leave both empty for any block, or the last empty for the first block alone");
+        break;
+    case 4:
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(14 * em);
+        ImGui::InputTextWithHint("##where", "host (any)", &dbgw.add_where);
+        tip("An IP address, or a name the firmware looked up such as example.com, which also matches "
+            "www.example.com");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(5 * em);
+        ImGui::InputTextWithHint("##len", "port", &dbgw.add_len, ImGuiInputTextFlags_CharsDecimal);
+        break;
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(dbgw.add_kind == 0);
+    int action = dbgw.add_kind == 0 ? 0 : dbgw.add_log;
+    ImGui::SetNextItemWidth(5 * em);
+    if (ImGui::Combo("##action", &action, "Halt\0Log\0"))
+        dbgw.add_log = action == 1;
+    ImGui::EndDisabled();
+    tip("Halt stops the machine; Log adds a line to Events below and lets it run on");
+    ImGui::SameLine();
+    if (ImGui::Button("Add"))
+        debugger_add_stop();
+    if (dbgw.add_kind == 2)
+        note("Fires when a block reaches the card, which a file library may do well after the app's write, at a "
+             "sync or close. A code breakpoint on the write function stops at the call itself.");
+    else if (dbgw.add_kind == 4)
+        note("Fires when the connection request leaves the WiFi chip, after the app's connect call. A code "
+             "breakpoint on that call stops at the call itself.");
+}
+
+void debugger_breakpoints()
+{
+    float em = ImGui::GetFontSize();
+    debugger_add_form();
+    float avail = ImGui::GetContentRegionAvail().y;
+    ImGui::BeginChild("stops", ImVec2(0, std::max(6 * em, avail * 0.45f)), ImGuiChildFlags_Borders);
+    if (dbgw.stops.empty())
+        note("No breakpoints or stops are set. Add one above, click beside an instruction in Code, or right-click a "
+             "byte in Memory.");
+    else if (ImGui::BeginTable("stops", 6, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("Kind");
+        ImGui::TableSetupColumn("What", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("When");
+        ImGui::TableSetupColumn("Action");
+        ImGui::TableSetupColumn("Hits");
+        ImGui::TableSetupColumn("");
+        ImGui::TableHeadersRow();
+        static const char *const kinds[] = {"Breakpoint", "Watch", "SD write", "SD read", "Connect", "Fault"};
+        const picocalc_sim_dbg_stop_t *gone = nullptr;
+        for (size_t i = 0; i < dbgw.stops.size(); i++) {
+            const picocalc_sim_dbg_stop_t &s = dbgw.stops[i];
+            ImGui::PushID((int)i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::Selectable(kinds[s.kind], false,
+                              ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+            if (ImGui::BeginPopupContextItem("stop")) {
+                if (s.kind == PICOCALC_SIM_STOP_CODE && ImGui::MenuItem("Show in Code")) {
+                    dbgw.code_at = s.addr;
+                    dbgw.follow = false;
+                    dbgw.stale = true;
+                }
+                if (s.kind == PICOCALC_SIM_STOP_WATCH && ImGui::MenuItem("Show in Memory")) {
+                    dbgw.mem_at = s.addr & ~15u;
+                    char hex[16];
+                    snprintf(hex, sizeof(hex), "%08x", s.addr);
+                    dbgw.mem_goto = hex;
+                    dbgw.stale = true;
+                }
+                if (ImGui::MenuItem("Remove"))
+                    gone = &s;
+                ImGui::EndPopup();
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(s.what);
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(s.when);
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(s.log ? "Log" : "Halt");
+            ImGui::TableNextColumn();
+            ImGui::Text("%u", s.hits);
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton("Remove"))
+                gone = &s;
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+        if (gone) {
+            picocalc_sim_dbg_remove_stop(gone);
+            dbgw.stale = true;
+        }
+    }
+    ImGui::EndChild();
+
+    ImGui::SeparatorText("Events");
+    if (ImGui::SmallButton("Clear")) {
+        picocalc_sim_dbg_clear_hits();
+        dbgw.hits.clear();
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Copy")) {
+        std::string all;
+        char line[256];
+        for (auto &h : dbgw.hits) {
+            snprintf(line, sizeof(line), "%llu.%06llu %s\n", (unsigned long long)(h.us / 1000000),
+                     (unsigned long long)(h.us % 1000000), h.text);
+            all += line;
+        }
+        ImGui::SetClipboardText(all.c_str());
+    }
+    ImGui::SameLine();
+    note("Every hit of a stop, with the time since power on, whether it halted or logged.");
+    ImGui::BeginChild("events", ImVec2(0, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    bool at_end = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1;
+    ImGuiListClipper clip;
+    clip.Begin((int)dbgw.hits.size());
+    while (clip.Step())
+        for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
+            const picocalc_sim_dbg_hit_t &h = dbgw.hits[(size_t)i];
+            ImGui::TextDisabled("%6llu.%06llu", (unsigned long long)(h.us / 1000000),
+                                (unsigned long long)(h.us % 1000000));
+            ImGui::SameLine();
+            ImGui::TextUnformatted(h.text);
+        }
+    // Stays at the newest event unless scrolled back to read an older one.
+    if (at_end)
+        ImGui::SetScrollHereY(1.0f);
+    ImGui::EndChild();
+}
+
 void debugger_contents()
 {
     if (dbgw.stale || picocalc_sim_mono_ns() - dbgw.read_ns > 100000000ull)
@@ -2969,6 +3253,10 @@ void debugger_contents()
         }
         if (ImGui::BeginTabItem("Peripherals")) {
             debugger_peripherals();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Breakpoints")) {
+            debugger_breakpoints();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

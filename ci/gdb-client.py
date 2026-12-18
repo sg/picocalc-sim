@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Debugs tests/gdb over picocalc-sim's GDB server as GDB would, and exits nonzero at the first
-thing that goes wrong: halting on attach and on request, a breakpoint, a step, memory and register
-access through each core, stopping at the firmware's BKPT and stepping past it, programming flash,
-and a reset that halts at the boot ROM's reset vector.
+thing that goes wrong: halting on attach and on request, a breakpoint, a step, write and read
+watchpoints, a fault stop set with monitor, memory and register access through each core, stopping
+at the firmware's BKPT and stepping past it, programming flash, and a reset that halts at the boot
+ROM's reset vector.
 
     ci/gdb-client.py PORT ELF
 """
@@ -158,6 +159,25 @@ def main():
     length = 4 if first >> 11 in (0x1D, 0x1E, 0x1F) else 2
     check(g.ask("vCont;s:1;c").startswith("T05") and g.reg(pc) == count + length, "stepped one instruction")
     check(g.ask("z1,%x,2" % count) == "OK", "breakpoint removed")
+
+    # A watchpoint stops after the instruction making the access, as the chip's DWT does.
+    before = g.read32(counter)
+    check(g.ask("Z2,%x,4" % counter) == "OK", "write watchpoint set on counter (%08x)" % counter)
+    stop = g.ask("vCont;c")
+    check(stop.startswith("T05") and ("watch:%x;" % counter) in stop and g.read32(counter) == before + 1,
+          "stopped once counter went from %d to %d: %s" % (before, g.read32(counter), stop))
+    check(g.ask("z2,%x,4" % counter) == "OK", "write watchpoint removed")
+    check(g.ask("Z3,%x,4" % release) == "OK", "read watchpoint set on release (%08x)" % release)
+    stop = g.ask("vCont;c")
+    check(stop.startswith("T05") and ("rwatch:%x;" % release) in stop, "stopped once release was read: " + stop)
+    check(g.ask("z3,%x,4" % release) == "OK", "read watchpoint removed")
+    g.console = ""
+    check(g.ask("qRcmd," + b"on fault".hex()) == "OK" and "Added" in g.console,
+          "monitor on fault: " + g.console.strip())
+    g.console = ""
+    check(g.ask("qRcmd," + b"stops".hex()) == "OK" and "fault on any core; halts" in g.console,
+          "monitor stops: " + g.console.strip())
+    check(g.ask("qRcmd," + b"off all".hex()) == "OK", "monitor off all")
 
     # main keeps sleep_ms's argument in r0 across the call to count, so r0 goes back as it was.
     r0 = g.reg(0)

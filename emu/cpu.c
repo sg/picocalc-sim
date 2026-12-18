@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "chip.h"
+#include "debug.h"
 #include "elf.h"
 
 // Cortex-M33 (ARMv8-M Mainline with DSP, single-precision FPU and the security extension) for
@@ -1041,6 +1042,8 @@ static void exception_return(cpu_t *c, uint32_t exc_ret, uint32_t pc)
 // CreateException() and HandleException() for a synchronous fault going to the given state.
 static void raise_fault(cpu_t *c, unsigned exc, bool secure, uint32_t pc, const char *why)
 {
+    // ARMv6-M has no configurable faults: every one is a HardFault from the start.
+    unsigned from = c->v8 ? exc : EXC_HARDFAULT;
     c->fault = false;
     c->fault_exc = 0;
     if (c->m->trace) {
@@ -1067,9 +1070,13 @@ static void raise_fault(cpu_t *c, unsigned exc, bool secure, uint32_t pc, const 
     if (exc == EXC_HARDFAULT && exc_priority(c, exc, secure, true) >= exec_priority(c, true)) {
         c->r[15] = pc;
         lockup(c, why);
+        if (unlikely(c->m->fault_stop))
+            debug_fault_taken(c, exc, from, pc, why, true);
         return;
     }
     exception_entry(c, exc, secure, pc);
+    if (unlikely(c->m->fault_stop))
+        debug_fault_taken(c, exc, from, pc, why, false);
 }
 
 static void take_fault(cpu_t *c, unsigned exc, uint32_t pc, const char *why)
@@ -2337,6 +2344,7 @@ static inline __attribute__((always_inline)) void step(cpu_t *c)
     if (unlikely(wide && pc + 2 - c->fw_lo >= c->fw_size) && fetch_check_hw2(c, pc))
         return;
     c->cyc++;
+    c->cur_pc = pc;
 
     uint32_t it = c->itstate;
     if (unlikely(it)) {
@@ -2380,7 +2388,7 @@ void cpu_flush_code(void)
 // resumed at.
 static bool at_breakpoint(cpu_t *c)
 {
-    const debug_t *d = c->m->dbg;
+    debug_t *d = c->m->dbg;
     uint32_t pc = c->r[15];
     if (c->dbg_resumed) {
         c->dbg_resumed = false;
@@ -2388,8 +2396,13 @@ static bool at_breakpoint(cpu_t *c)
             return false;
     }
     for (int i = 0; i < d->nbp; i++)
-        if (d->bp[i] == pc)
+        if (d->bp[i] == pc) {
+            d->bp_hits[i]++;
+            // A step over's own breakpoint is no stop of the user's.
+            if (d->bp_owners[i] != 1u << DEBUG_STEP_OVER)
+                debug_breakpoint_hit(c, pc);
             return true;
+        }
     return false;
 }
 

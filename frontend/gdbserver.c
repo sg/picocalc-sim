@@ -194,12 +194,30 @@ static void say(const char *text)
     reply(body);
 }
 
+// Console output longer than one packet holds, sent a packet at a time.
+static void say_long(const char *text)
+{
+    char part[500];
+    for (size_t n = strlen(text); n;) {
+        size_t k = n < sizeof(part) - 1 ? n : sizeof(part) - 1;
+        memcpy(part, text, k);
+        part[k] = 0;
+        say(part);
+        text += k;
+        n -= k;
+    }
+}
+
+// A stop at one of GDB's watchpoints names the address it watched, so GDB can tell which it was.
 static void stop_reply(void)
 {
-    int core = 0, signal = debug_halted(&core);
-    char body[64];
+    int core = 0, signal = debug_halted(&core), access;
+    uint32_t addr;
+    char body[96], watch[40] = "";
     srv.thread = core + 1;
-    snprintf(body, sizeof(body), "T%02xthread:%x;", signal ? signal : 5, core + 1);
+    if (signal && debug_stop_gdb_watch(&addr, &access))
+        snprintf(watch, sizeof(watch), "%swatch:%x;", access == 1 ? "" : access == 2 ? "r" : "a", (unsigned)addr);
+    snprintf(body, sizeof(body), "T%02x%sthread:%x;", signal ? signal : 5, watch, core + 1);
     reply(body);
 }
 
@@ -337,9 +355,20 @@ static void monitor(const char *hex)
             say(halt ? "Reset, and halted at the boot ROM's first instruction.\n" : "Reset, and running.\n");
     } else if (!strcmp(cmd, "halt")) {
         say("Halted.\n");
+    } else if (!strncmp(cmd, "on ", 3) || !strncmp(cmd, "off ", 4) || !strncmp(cmd, "watch ", 6) ||
+               !strncmp(cmd, "unwatch ", 8) || !strncmp(cmd, "remove ", 7) || !strcmp(cmd, "stops") ||
+               !strncmp(cmd, "events", 6)) {
+        static char out[3800];
+        debug_stop_command(DEBUG_GDB, cmd, out, sizeof(out) - 2);
+        size_t n = strlen(out);
+        if (n && out[n - 1] != '\n')
+            strcat(out, "\n");
+        say_long(out);
     } else {
         say("monitor commands: reset, reset run (reset and run), reset halt or reset init (reset and halt "
-            "at the boot ROM's first instruction)\n");
+            "at the boot ROM's first instruction); on sd-write|sd-read [first [last]] [log], on net-connect "
+            "[host][:port] [log], on fault [log], off <kind>|all, watch <address> [length] [write|read|access] "
+            "[changes|=value] [log], unwatch <address>|all, remove <n>, stops, events [file]\n");
     }
     reply("OK");
 }
@@ -504,11 +533,18 @@ static void packet(char *body, size_t len)
     case 'T': reply(core_of(p) >= 0 ? "OK" : "E01"); return;
     case 'Z':
     case 'z':
-        // Software and hardware breakpoints alike; watchpoints are not offered.
+        // Software and hardware breakpoints alike, then write, read and access watchpoints, which
+        // stop after the instruction making the access, as the chip's DWT does.
         if (body[1] == '0' || body[1] == '1') {
             p = body + 3;
             uint32_t addr = parse_hex(&p);
             reply(debug_breakpoint(DEBUG_GDB, addr, body[0] == 'Z') ? "OK" : "E01");
+        } else if (body[1] >= '2' && body[1] <= '4' && body[2] == ',') {
+            p = body + 3;
+            uint32_t addr = parse_hex(&p);
+            uint32_t len = *p == ',' ? (p++, parse_hex(&p)) : 0;
+            int access = body[1] == '2' ? 1 : body[1] == '3' ? 2 : 3;
+            reply(debug_gdb_watch(body[0] == 'Z', addr, len, access) ? "OK" : "E01");
         } else {
             reply("");
         }

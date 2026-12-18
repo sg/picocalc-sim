@@ -842,6 +842,7 @@ static void emit_generic_body(int k, const dop_t *d, int st, bool cold)
 {
     uint32_t next = op_next(d);
     mov_mi(RG(15), next);
+    mov_mi(xm(RBX, CO(cur_pc)), (int32_t)d->pc);
     emit_store_time(k);
     mov_rr(1, ARG0, RBX);
     op_m(1, false, 0x8d, ARG1, (xm_t){XM_RIP, -1, 1, lab(&K.l_dop[k]), false}, 0, false);
@@ -2264,6 +2265,7 @@ static void emit_cold(void)
             jcc_l(CC_B, lab(&K.l_gen1[k]));
             mov_mi(xm(RBX, CO(cyc)), 2);
             mov_mi(RG(15), op_next(d));
+            mov_mi(xm(RBX, CO(cur_pc)), (int32_t)d->pc);
             mov_rr(0, ARG1, RAX);
             emit_store_time(k);
             mov_rr(1, ARG0, RBX);

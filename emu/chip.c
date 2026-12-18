@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "chip.h"
+#include "debug.h"
 
 chip_t *g_chip;
 
@@ -206,6 +207,8 @@ void chip_rebuild_pages(chip_t *m)
     }
     memcpy(m->rpage_plain, m->rpage, sizeof(m->rpage_plain));
     memset(m->rpage_plain + 0x1000, 0, 0x1000 * sizeof(m->rpage_plain[0]));
+    if (m->dbg)
+        debug_stops_pages(m);
     // A core part-way through a predecoded block must look at memory again before going on.
     m->core[0].check_exc = m->core[1].check_exc = true;
     m->code_gen++;
@@ -697,11 +700,16 @@ uint32_t bus_read(cpu_t *c, uint32_t addr, int size)
     // The SDK reads the timers constantly (time_us_64, busy_wait), so they skip the general
     // decode, which would arrive at the same call, and its stack frame, while ACCESSCTRL lets any
     // Secure access to them through.
+    uint32_t v;
     if ((addr & 0xffff0000u) == 0x400b0000u && likely(m->ac_timer_open && !c->bus_ns)) {
         c->cyc += 2;
-        return extract(timer_read(m, &m->timer[(addr >> 15) & 1], addr & 0xffc, false), addr, size);
+        v = extract(timer_read(m, &m->timer[(addr >> 15) & 1], addr & 0xffc, false), addr, size);
+    } else {
+        v = bus_read_decode(c, addr, size);
     }
-    return bus_read_decode(c, addr, size);
+    if (unlikely(m->watching))
+        debug_watch_access(m, c, addr, size, v, false);
+    return v;
 }
 
 void bus_write(cpu_t *c, uint32_t addr, uint32_t v, int size)
@@ -715,6 +723,8 @@ void bus_write(cpu_t *c, uint32_t addr, uint32_t v, int size)
         return;
     }
     bool ok = true;
+    if (unlikely(m->watching))
+        debug_watch_access(m, c, addr, size, v, true);
     mem_write(m, c, addr, v, size, &ok);
     if (!ok)
         bus_error(c, addr, true);
@@ -835,7 +845,10 @@ uint32_t dma_bus_read(chip_t *m, uint32_t addr, int size, uint32_t seccfg, bool 
         m->access_core = NULL;
         m->access_seccfg = seccfg;
     }
-    return mem_read(m, NULL, addr, size, false, ok);
+    uint32_t v = mem_read(m, NULL, addr, size, false, ok);
+    if (unlikely(m->watching) && *ok)
+        debug_watch_access(m, NULL, addr, size, v, false);
+    return v;
 }
 
 void dma_bus_write(chip_t *m, uint32_t addr, uint32_t v, int size, uint32_t seccfg, bool *ok)
@@ -848,6 +861,8 @@ void dma_bus_write(chip_t *m, uint32_t addr, uint32_t v, int size, uint32_t secc
         m->access_core = NULL;
         m->access_seccfg = seccfg;
     }
+    if (unlikely(m->watching))
+        debug_watch_access(m, NULL, addr, size, v, true);
     mem_write(m, NULL, addr, v, size, ok);
 }
 

@@ -19,10 +19,12 @@ typedef struct {
     bool ready, rp2040;
     // The window is attached; a debugger on the GDB server is.
     bool attached, gdb;
-    // While halted, the core that stopped the machine and why.
+    // While halted, the core that stopped the machine and why: "breakpoint" or "BKPT", or for a
+    // watch, device event or fault, a sentence in stop instead.
     bool halted;
     int stop_core;
     const char *why;
+    char stop[256];
     // Each core's state, such as "running at 10000234 (main+0x12)".
     char core[2][128];
 } picocalc_sim_dbg_status_t;
@@ -91,6 +93,47 @@ int picocalc_sim_dbg_views(const char **names, int max);
 // A view's rows, up to max of them; returns how many there are.
 int picocalc_sim_dbg_view(int view, picocalc_sim_dbg_row_t *rows, int max);
 
+// The window's stops, its code breakpoints first. A watch, device event or fault stop has an id to
+// remove it by; a code breakpoint is removed by its address.
+enum {
+    PICOCALC_SIM_STOP_CODE,
+    PICOCALC_SIM_STOP_WATCH,
+    PICOCALC_SIM_STOP_SD_WRITE,
+    PICOCALC_SIM_STOP_SD_READ,
+    PICOCALC_SIM_STOP_NET_CONNECT,
+    PICOCALC_SIM_STOP_FAULT,
+};
+typedef struct {
+    int id, kind;
+    uint32_t addr;
+    // Where it applies, such as "counter (20000a40), 4 bytes" or "blocks 100 to 200", and on what,
+    // such as "write, value changes".
+    char what[128];
+    char when[64];
+    bool log;
+    uint32_t hits;
+} picocalc_sim_dbg_stop_t;
+int picocalc_sim_dbg_stops(picocalc_sim_dbg_stop_t *out, int max);
+bool picocalc_sim_dbg_remove_stop(const picocalc_sim_dbg_stop_t *s);
+// Runs one of the stop commands that emu/debug.h lists for the window, which it attaches; returns
+// false with the reason in out.
+bool picocalc_sim_dbg_command(const char *line, char *out, size_t len);
+// What the stops have seen fire, from any debugger, oldest first: the entries after seq `after`, up
+// to max of them; returns how many it copied. The log keeps the latest 2048.
+typedef struct {
+    uint64_t seq;
+    // Emulated time, in microseconds since the machine started.
+    uint64_t us;
+    char text[200];
+} picocalc_sim_dbg_hit_t;
+int picocalc_sim_dbg_hits(uint64_t after, picocalc_sim_dbg_hit_t *out, int max);
+void picocalc_sim_dbg_clear_hits(void);
+// Writes a register by its name in the register list, such as pc or r3.
+bool picocalc_sim_dbg_set_register(int core, const char *name, uint32_t value);
+// For the emulated devices, from the machine's thread: what a device stop may fire on. name is the
+// host name the firmware last looked up for ip, or NULL.
+void picocalc_sim_dbg_sd_block(bool write, uint32_t block);
+void picocalc_sim_dbg_net_connect(uint32_t ip, uint16_t port, const char *name);
 // Writes what the window shows into a text file: the status, each core's registers and the code
 // around its pc, every peripheral view, and len bytes of memory from addr as core 0 sees it.
 bool picocalc_sim_dbg_dump(const char *path, uint32_t addr, size_t len);

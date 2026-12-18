@@ -374,6 +374,34 @@ static void dns_input(uint32_t server, uint16_t sport, const uint8_t *q, size_t 
     dns_inflight++;
 }
 
+// The names the firmware's lookups found, latest first, so a debugger can say which host an
+// address it connects to belongs to.
+#define DNS_NAMES 32
+static struct {
+    uint32_t addr;
+    char name[256];
+} dns_names[DNS_NAMES];
+static int dns_names_next;
+
+static void dns_remember(const dns_job_t *j)
+{
+    for (int i = 0; i < j->naddr; i++) {
+        dns_names[dns_names_next].addr = j->addr[i];
+        snprintf(dns_names[dns_names_next].name, sizeof(dns_names[0].name), "%s", j->name);
+        dns_names_next = (dns_names_next + 1) % DNS_NAMES;
+    }
+}
+
+const char *net_dns_name(uint32_t ip)
+{
+    for (int k = 1; k <= DNS_NAMES; k++) {
+        int i = (dns_names_next - k + DNS_NAMES) % DNS_NAMES;
+        if (dns_names[i].name[0] && dns_names[i].addr == ip)
+            return dns_names[i].name;
+    }
+    return NULL;
+}
+
 static void dns_poll(void)
 {
     pthread_mutex_lock(&dns_lock);
@@ -384,8 +412,10 @@ static void dns_poll(void)
         dns_job_t *j = list;
         list = j->next;
         dns_inflight--;
-        if (j->gen == dns_gen)
+        if (j->gen == dns_gen) {
+            dns_remember(j);
             dns_reply(j->server, j->client_port, j->query, j->qend, j->rcode, j->addr, j->naddr);
+        }
         free(j);
     }
 }

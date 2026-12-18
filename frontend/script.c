@@ -17,9 +17,12 @@
 //   flash <file>         (flashes a UF2 as dropping it on the window does)
 //   uart0 send <text>    (sends text to UART0 as a USB-serial adapter on it would; uart1 for UART1)
 //   debug halt|run|detach, debug step|over [core], debug break|clear <address>,
-//   debug write <address> <word>, debug wait [ms], debug dump <file> [<address> <length>]
+//   debug write <address> <word>, debug set <register> <word>, debug wait [ms],
+//   debug dump <file> [<address> <length>]
+//   debug watch|unwatch|on|off|remove|stops|events ...
 //                        (does what the Debugger window does; an address is hex, a register or a
-//                        symbol with an optional +offset)
+//                        symbol with an optional +offset; the stop commands are those emu/debug.h
+//                        lists, and stops and events with no file write to the log)
 // type, usb send and uart0/uart1 send take the rest of the line with C escapes (\n \r \t \e \b \\);
 // key takes chords such as ctrl+c, shift+up, brk or f6.
 
@@ -130,6 +133,32 @@ static void debug_command(int lineno, char *s)
         uint32_t v = (uint32_t)strtoul(value, NULL, 0);
         uint8_t bytes[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
         ok = picocalc_sim_dbg_address(0, arg, &addr) && picocalc_sim_dbg_poke(0, addr, bytes, 4);
+    } else if (!strcmp(s, "set")) {
+        char *value = arg;
+        while (*value && !isspace((unsigned char)*value))
+            value++;
+        if (*value)
+            *value++ = '\0';
+        char *end;
+        uint32_t v = (uint32_t)strtoul(value, &end, 0);
+        ok = *value && !*end && picocalc_sim_dbg_set_register(0, arg, v);
+    } else if (!strcmp(s, "watch") || !strcmp(s, "unwatch") || !strcmp(s, "on") || !strcmp(s, "off") ||
+               !strcmp(s, "remove") || !strcmp(s, "stops") || !strcmp(s, "events")) {
+        char line[256];
+        static char out[16384];
+        snprintf(line, sizeof(line), "%s %s", s, arg);
+        if (!picocalc_sim_dbg_command(line, out, sizeof(out))) {
+            picocalc_sim_log("script line %d: debug %s: %s", lineno, line, out);
+            return;
+        }
+        if (!strcmp(s, "stops") || (!strcmp(s, "events") && !*arg))
+            for (char *l = out, *nl; *l; l = nl + 1) {
+                if (!(nl = strchr(l, '\n')))
+                    nl = l + strlen(l) - 1;
+                else
+                    *nl = '\0';
+                picocalc_sim_log("%s", l);
+            }
     } else if (!strcmp(s, "wait")) {
         ok = wait_halted(*arg ? (unsigned)strtoul(arg, NULL, 10) : 5000);
     } else if (!strcmp(s, "dump")) {

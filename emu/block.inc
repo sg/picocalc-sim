@@ -1020,6 +1020,7 @@ static void block_run(cpu_t *c, block_t *b, uint64_t until)
         }
         c->cyc = cyc;
         c->r[15] = next;
+        c->cur_pc = pc;
         c->t = t;
         d->fn(c, d);
         insns++;

@@ -78,6 +78,7 @@ add_library(picocalc_sim_objs OBJECT
     emu/rom.c
     emu/sha256.c
     emu/sio.c
+    emu/stops.c
     emu/sys.c
     emu/timer.c
     emu/elf.c

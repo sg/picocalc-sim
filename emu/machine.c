@@ -510,17 +510,18 @@ static void debug_halt_all(int signal, int core)
     drop_breakpoints(1u << DEBUG_STEP_OVER);
 }
 
-// Halts the machine once a core has stopped at a breakpoint or BKPT, or the debugger has asked it
-// to; returns whether it has.
+// Halts the machine once a core has stopped at a breakpoint, BKPT or watch, a device event has
+// fired a stop, or the debugger has asked it to; returns whether it has.
 static bool debug_noticed(void)
 {
     if (!atomic_load_explicit(&dbg.attached, memory_order_relaxed))
         return false;
     int core = chip.core[0].state == CPU_HALT ? 0 : chip.core[1].state == CPU_HALT ? 1 : -1;
-    if (core < 0 && !atomic_exchange(&dbg.halt_req, false))
+    bool stop = atomic_exchange(&dbg.stop_req, false);
+    if (core < 0 && !stop && !atomic_exchange(&dbg.halt_req, false))
         return false;
-    // SIGTRAP for a breakpoint, SIGINT for the debugger's own request.
-    debug_halt_all(core >= 0 ? 5 : 2, core >= 0 ? core : dbg.stop_core);
+    // SIGTRAP for a breakpoint or stop, SIGINT for the debugger's own request.
+    debug_halt_all(core >= 0 || stop ? 5 : 2, core >= 0 ? core : dbg.stop_core);
     return true;
 }
 
@@ -764,6 +765,8 @@ static bool start(uf2_file_t *f)
     chip_ready = true;
     chip.symbols = &symbols;
     chip.dbg = &dbg;
+    // The debuggers' watches outlive the chip, so the new one's page tables must leave them out.
+    chip_rebuild_pages(&chip);
     if (picocalc_sim_opts.usb)
         usbhost_init(&chip);
     chip.trace = picocalc_sim_opts.trace;
@@ -988,6 +991,7 @@ static void drop_breakpoints(unsigned owner)
             dbg.nbp--;
             dbg.bp[i] = dbg.bp[dbg.nbp];
             dbg.bp_owners[i] = dbg.bp_owners[dbg.nbp];
+            dbg.bp_hits[i] = dbg.bp_hits[dbg.nbp];
         }
     }
 }
@@ -1001,8 +1005,12 @@ void debug_attach(int client, bool on)
     bool last = !dbg.clients;
     if (!on) {
         drop_breakpoints(client == DEBUG_WINDOW ? bit | 1u << DEBUG_STEP_OVER : bit);
-        if (last)
+        debug_stops_drop(client);
+        if (last) {
             atomic_store(&dbg.halt_req, false);
+            atomic_store(&dbg.stop_req, false);
+            debug_stop_reason_clear();
+        }
     }
     picocalc_sim_machine_unlock();
     if (!on && last)
@@ -1042,6 +1050,7 @@ void debug_resume(void)
         c->dbg_resumed = true;
         c->dbg_resume_pc = c->r[15];
     }
+    debug_stop_reason_clear();
     atomic_store(&dbg.halted, 0);
     picocalc_sim_machine_unlock();
 }
@@ -1052,6 +1061,7 @@ bool debug_step(int core)
     bool ok = chip_ready && core >= 0 && core < 2 && atomic_load(&dbg.halted);
     if (ok) {
         cpu_t *c = &chip.core[core];
+        debug_stop_reason_clear();
         cpu_debug_step(c);
         // Events due by the end of the instruction happen, as they would had the machine run on.
         if (c->t > chip.now) {
@@ -1189,6 +1199,7 @@ bool debug_breakpoint(int client, uint32_t addr, bool set)
         ok = dbg.nbp < DEBUG_MAX_BREAKPOINTS;
         if (ok) {
             dbg.bp[dbg.nbp] = addr;
+            dbg.bp_hits[dbg.nbp] = 0;
             dbg.bp_owners[dbg.nbp++] = bit;
         }
     } else if (set) {
@@ -1197,6 +1208,7 @@ bool debug_breakpoint(int client, uint32_t addr, bool set)
         dbg.nbp--;
         dbg.bp[i] = dbg.bp[dbg.nbp];
         dbg.bp_owners[i] = dbg.bp_owners[dbg.nbp];
+        dbg.bp_hits[i] = dbg.bp_hits[dbg.nbp];
     }
     picocalc_sim_machine_unlock();
     return ok;
@@ -1214,6 +1226,17 @@ int debug_breakpoints(int client, uint32_t *addrs, int max)
         }
     picocalc_sim_machine_unlock();
     return n;
+}
+
+uint32_t debug_breakpoint_hits(uint32_t addr)
+{
+    picocalc_sim_machine_lock();
+    uint32_t hits = 0;
+    for (int i = 0; i < dbg.nbp; i++)
+        if (dbg.bp[i] == (addr & ~1u))
+            hits = dbg.bp_hits[i];
+    picocalc_sim_machine_unlock();
+    return hits;
 }
 
 bool debug_reset(bool halt)

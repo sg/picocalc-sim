@@ -78,6 +78,7 @@ static void transfer_one(chip_t *m, int ch)
     uint32_t ctrl = c->ctrl;
     uint32_t size = 1u << ((ctrl >> 2) & 3);
     bool ok = true;
+    m->dma_ch = ch;
     uint32_t v = dma_bus_read(m, c->read_addr, (int)size, d->seccfg[ch], &ok);
     if (ctrl & (1u << 24)) {
         if (size == 4)
