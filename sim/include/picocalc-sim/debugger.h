@@ -84,6 +84,13 @@ bool picocalc_sim_dbg_address(int core, const char *expr, uint32_t *addr);
 // Writes the value of an expression to a register, a variable of 1, 2 or 4 bytes, or memory such as
 // *p or byte(x); flash takes no writes.
 bool picocalc_sim_dbg_assign(int core, const char *place, const char *value, char *err, size_t errlen);
+// An expression's value on a core, also written as fmt gives: u, d, x, c, s or f, as in a log
+// message's braces. Returns false with the reason in out.
+bool picocalc_sim_dbg_format(int core, const char *text, char fmt, uint32_t *value, char *out, size_t len);
+// Where an expression's value is held: a register, or size bytes of memory at addr. Returns false,
+// with the reason in err, for a value worked out from others, such as counter + 1.
+bool picocalc_sim_dbg_place(int core, const char *text, bool *reg, uint32_t *addr, int *size, char *err,
+                            size_t errlen);
 // "name+0x12" for an address in a function or variable, otherwise "".
 const char *picocalc_sim_dbg_symbol(uint32_t addr, char *buf, size_t len);
 // Takes the names from an ELF file, as for an app a loader flashed from the SD card, until another

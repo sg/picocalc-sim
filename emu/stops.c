@@ -286,24 +286,6 @@ void debug_breakpoint_hit(cpu_t *c, uint32_t pc)
 }
 
 // A string in memory for a message: printable characters as they are and the rest escaped.
-static void string_at(cpu_t *c, uint32_t addr, char *out, size_t len)
-{
-    size_t at = 0;
-    for (uint32_t i = 0; i < 64 && at + 5 < len; i++) {
-        bool ok;
-        uint32_t ch = expr_peek(c, addr + i, 1, &ok);
-        if (!ok || !ch)
-            break;
-        if (ch == '\n')
-            at += (size_t)snprintf(out + at, len - at, "\\n");
-        else if (ch >= 0x20 && ch < 0x7f)
-            out[at++] = (char)ch;
-        else
-            at += (size_t)snprintf(out + at, len - at, "\\x%02x", (unsigned)ch);
-    }
-    out[at] = 0;
-}
-
 static void format_message(const stop_t *s, cpu_t *c, char *out, size_t len)
 {
     size_t at = 0;
@@ -317,18 +299,8 @@ static void format_message(const stop_t *s, cpu_t *c, char *out, size_t len)
         uint32_t v;
         if (!expr_eval(&s->values[k++], c, &v))
             snprintf(buf, sizeof(buf), "?");
-        else if (fmt == 'd')
-            snprintf(buf, sizeof(buf), "%d", (int)(int32_t)v);
-        else if (fmt == 'x')
-            snprintf(buf, sizeof(buf), "0x%x", (unsigned)v);
-        else if (fmt == 'c' && v >= 0x20 && v < 0x7f)
-            snprintf(buf, sizeof(buf), "%c", (char)v);
-        else if (fmt == 'c')
-            snprintf(buf, sizeof(buf), "\\x%02x", (unsigned)(v & 0xff));
-        else if (fmt == 's')
-            string_at(c, v, buf, sizeof(buf));
         else
-            snprintf(buf, sizeof(buf), "%u", (unsigned)v);
+            expr_format(c, v, fmt, buf, sizeof(buf));
         for (const char *b = buf; *b && at + 1 < len; b++)
             out[at++] = *b;
     }
@@ -773,6 +745,17 @@ static bool ends_condition(const words_t *w, int j)
     return (!strcmp(t, "core") || !strcmp(t, "after")) && j + 1 < w->n && isdigit((unsigned char)w->tok[j + 1][0]);
 }
 
+// The rest of the line from word i, without quotes around it.
+static void message_of(const words_t *w, int i, char *out, size_t len)
+{
+    text_of(w, i, w->n, out, len);
+    size_t n = strlen(out);
+    if (n >= 2 && out[0] == '"' && out[n - 1] == '"') {
+        memmove(out, out + 1, n - 2);
+        out[n - 2] = 0;
+    }
+}
+
 static bool compile_message(stop_t *s, char *out, size_t len)
 {
     size_t at = 0;
@@ -792,8 +775,8 @@ static bool compile_message(stop_t *s, char *out, size_t len)
         snprintf(inner, sizeof(inner), "%.*s", (int)(end - p - 1), p + 1);
         char *colon = strrchr(inner, ':');
         if (colon) {
-            if (strlen(colon + 1) != 1 || !strchr("duxcs", colon[1]))
-                return fail(out, len, "\"%s\" is not a format: use d, u, x, c or s.", colon + 1);
+            if (strlen(colon + 1) != 1 || !strchr(EXPR_FORMATS, colon[1]))
+                return fail(out, len, "\"%s\" is not a format: use u, d, x, c, s or f.", colon + 1);
             fmt = colon[1];
             *colon = 0;
         }
@@ -810,6 +793,22 @@ static bool compile_message(stop_t *s, char *out, size_t len)
         p = end + 1;
     }
     s->msg[at] = 0;
+    return true;
+}
+
+static bool cmd_print(const words_t *w, char *out, size_t len)
+{
+    chip_t *m = debug_chip();
+    if (!m)
+        return fail(out, len, "%s", "No machine is running.");
+    // Large for the stack, and only used with the lock held.
+    static stop_t s;
+    memset(&s, 0, sizeof(s));
+    if (w->n > 1)
+        message_of(w, 1, s.message, sizeof(s.message));
+    if (!compile_message(&s, out, len))
+        return false;
+    format_message(&s, &m->core[0], out, len);
     return true;
 }
 
@@ -838,12 +837,7 @@ static bool cmd_break(int client, const words_t *w, char *out, size_t len)
         } else if (!strcmp(w->tok[i], "log")) {
             s.log = true;
             if (i + 1 < w->n) {
-                text_of(w, i + 1, w->n, s.message, sizeof(s.message));
-                size_t n = strlen(s.message);
-                if (n >= 2 && s.message[0] == '"' && s.message[n - 1] == '"') {
-                    memmove(s.message, s.message + 1, n - 2);
-                    s.message[n - 2] = 0;
-                }
+                message_of(w, i + 1, s.message, sizeof(s.message));
                 if (!compile_message(&s, out, len))
                     return false;
             }
@@ -1153,6 +1147,8 @@ bool debug_stop_command(int client, const char *line, char *out, size_t outlen)
         ok = (list(client, out, outlen), true);
     else if (!strcmp(c, "events"))
         ok = cmd_events(&w, out, outlen);
+    else if (!strcmp(c, "print"))
+        ok = cmd_print(&w, out, outlen);
     else
         ok = fail(out, outlen, "There is no stop command \"%s\".", c);
     picocalc_sim_machine_unlock();

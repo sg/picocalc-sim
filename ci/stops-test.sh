@@ -6,10 +6,11 @@
 # HardFault that a branch to unmapped memory raises. Breakpoints on count() then halt only when
 # their condition holds, log a message with values in it and run on, let a number of hits go by and
 # go once they have halted, keep to one core, and wait while disabled; expressions follow C's rules
-# on unsigned values, a variable's name reads its value and &name gives its address, and mistakes
-# in a condition or message are named. Given an ftpserver UF2 for a W board as well,
-# it fails unless SD card reads and writes are logged and an active-mode FTP transfer, for which the
-# firmware connects to the host, halts the machine at the connect.
+# on unsigned values, a variable's name reads its value and &name gives its address, print shows
+# values in each format, and mistakes in a condition, message or format are named. Given an
+# ftpserver UF2 for a W board as well, it fails unless SD card reads and writes are logged and an
+# active-mode FTP transfer, for which the firmware connects to the host, halts the machine at the
+# connect.
 #   ci/stops-test.sh PICOCALC_SIM MKCARD pico2|pico ELF [FTPSERVER.uf2]
 # PICOCALC_SIM_ROM, if set, is the RP2040 boot ROM for the Pico build.
 set -u
@@ -157,6 +158,10 @@ debug set r7 10 % 3 + !0 + ~0
 debug set counter = 1234
 debug set r8 counter
 debug write &counter 0x55
+debug write 20030000 0x00434241
+debug print values {counter:x} {0xffffffff:d} {0x41:c} {0x7:c}
+debug print more "{0x20030000:s}" {0x3fc00000:f} {{braces}} {counter}
+debug print {1:q}
 debug break count if counter = 5
 debug break count if 1f > 1
 debug break count log {nosuch}
@@ -212,6 +217,9 @@ check "expressions did not give C's answers on unsigned values" \
     [ "$(reg expr.txt r5) $(reg expr.txt r6) $(reg expr.txt r7)" = "00000001 0000000f 00000001" ]'
 check "setting counter and reading it back, then writing at &counter, did not work" \
     '[ "$(reg expr.txt r8)" = "000004d2" ] && [ "$(memory expr.txt)" = "$counter  55 00 00 00" ]'
+check "print did not show values in each format" \
+    'grep -qF "values 0x55 -1 A \\x07" "$work/brk.log" && grep -qF "more \"ABC\" 1.5 {braces} 85" "$work/brk.log"'
+check "print did not name a format it lacks" 'grep -q "\"q\" is not a format: use u, d, x, c, s or f\.$" "$work/brk.log"'
 check "a condition with = did not say to compare with ==" 'grep -q "if counter = 5: Compare with ==, not =\.$" "$work/brk.log"'
 check "a hex number without 0x was not named" 'grep -q "\"1f\" is not a number: hex numbers start with 0x\.$" "$work/brk.log"'
 check "an unknown name in a message was not named" 'grep -q "There is no register or symbol \"nosuch\"\.$" "$work/brk.log"'

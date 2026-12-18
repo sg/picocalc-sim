@@ -43,3 +43,8 @@ typedef struct {
 bool expr_place(const expr_t *e, cpu_t *c, expr_place_t *p);
 // Reads memory as the core sees it without changing anything, at any alignment.
 uint32_t expr_peek(cpu_t *c, uint32_t addr, int size, bool *ok);
+// The formats a value can be shown in: u unsigned decimal, d signed decimal, x hex, c a character,
+// s the string the value points to (at most 64 bytes) and f the float whose bits the value holds.
+#define EXPR_FORMATS "udxcsf"
+// With the machine's lock held; a string needs c.
+void expr_format(cpu_t *c, uint32_t v, char fmt, char *out, size_t len);

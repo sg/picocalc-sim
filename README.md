@@ -423,8 +423,8 @@ image is written, through restarts that write the same one again.
 - **Memory**: 16 bytes a line as the selected core sees it, its SIO and PPB included. Reading
   memory here changes nothing in the machine: a peripheral register whose read would take something
   from it, such as a FIFO or a spinlock, shows as ?? instead. Clicking a byte changes it, except in
-  flash, which changes only when a UF2 is flashed, and right-clicking it sets a watch on its writes.
-  The box above takes an address, such as `20000000` or `&counter`.
+  flash, which changes only when a UF2 is flashed, and right-clicking it sets a watch on its writes
+  or adds it to Watch. The box above takes an address, such as `20000000` or `&counter`.
 - **Peripherals**: a view each for the cores (mode, stacks, pending and active exceptions, SysTick
   and the fault registers), interrupts, GPIO, UART, SPI, I2C, PIO (with each state machine's
   program disassembled), DMA, PWM, timers, clocks, resets, the watchdog, SIO, ADC and USB, decoded
@@ -434,6 +434,13 @@ image is written, through restarts that write the same one again.
   and on, the core it applies to and how many times it was hit; a form above the list to add one;
   and Events below it, the hits in order with the emulated time of each. Double-clicking an event
   shows its code, and right-clicking it offers the memory it touched as well.
+- **Watch**: [expressions](#breakpoints-and-stops), such as `counter`, `r0` or `*(sp + 8)`, read ten
+  times a second as the selected core sees them, each shown in decimal and hex or as hex, decimal,
+  signed, a character, a float or the string it points to. A value that changed stands out: while
+  running, for a second after it changed; while halted, if the last step or run changed it.
+  Double-clicking a value changes it, a register only while the machine is halted. Right-clicking a
+  row offers a data watch that halts or logs when the value changes, a graph of its last minute,
+  and the value's place in Memory.
 
 #### Breakpoints and stops
 
@@ -441,7 +448,7 @@ A **code breakpoint** halts a core before it runs the instruction at an address.
 condition, an expression that must not be 0 for it to halt, such as `r2 > 512` or
 `counter == 30`. Instead of halting, it can log a message and let the firmware run on, with
 values in braces: `wrote {r2} bytes to {r1:s}` gives r2 in decimal and the string that r1 points
-to (`{r2:x}` is hex, `{r2:d}` signed and `{r0:c}` a character). Translated code keeps running
+to (`{r2:x}` is hex, `{r2:d}` signed, `{r0:c}` a character and `{s0:f}` a float). Translated code keeps running
 between breakpoints, so they cost nothing until one is reached.
 
 Besides breakpoints on code, the machine can halt, or only log, when one of these happens:
@@ -513,6 +520,7 @@ clear ADDRESS|all        unwatch VARIABLE|ADDRESS|all
 off sd-write|sd-read|net-connect|fault|all
 remove N                 enable N|all           disable N|all
 stops                    events [FILE]          symbols [FILE]
+print MESSAGE
 ```
 
 A condition runs on to the next of those words, and a breakpoint's `log` takes the rest of the line
@@ -520,7 +528,8 @@ as its message, as in `break f_write if r2 > 512 core 0 log wrote {r2} bytes`. `
 hits go by, each still counted, before the stop acts. `stops` lists the stops, numbered for
 `remove`, `enable` and `disable`, with their hits; `events` lists the events, or writes them to
 FILE. `symbols FILE` loads an ELF file's names as the window's Symbols does, and `symbols` alone
-says where the names come from.
+says where the names come from. `print` gives a message with values in braces, as a breakpoint
+logs it, as core 0 has them now: `print counter {counter}, at {&counter:x}`.
 
 The window and GDB can be attached together. Either one halts and runs both cores, each keeps its
 own breakpoints, and the machine runs again only when the last of them detaches.
@@ -722,11 +731,12 @@ which writes VALUE (decimal, or hex after 0x) as a 32-bit word at an address suc
 `byte(x)` the value of an expression, as in `debug set counter = 0` or `debug set pc 0xf0000000`;
 `debug wait MS`, which waits up to that long (5000 ms unless given) for the machine to halt; and
 `debug dump FILE [ADDRESS LENGTH]`, which saves what the window shows as text, with that much memory
-as well. The [breakpoint and stop commands](#breakpoints-and-stops) follow `debug` too, as in
-`debug break count if counter == 30`, `debug watch counter 4 write log` or `debug on sd-write`;
-`debug stops`, and `debug events` with no file, write to the log. Addresses, and the places and
-values `debug set` takes, are expressions as that section describes, so `&counter` is the
-variable's address and `counter` its value. A command that cannot be done is logged with its line number.
+as well. The [breakpoint and stop commands](#breakpoints-and-stops) follow `debug` too, as in `debug
+break count if counter == 30`, `debug watch counter 4 write log` or `debug on sd-write`; `debug
+print`, `debug stops`, and `debug events` or `debug symbols` with no file, write to the log.
+Addresses, and the places and values `debug set` takes, are expressions as that section describes,
+so `&counter` is the variable's address and `counter` its value. A command that cannot be done is
+logged with its line number.
 
 ## How it works
 
@@ -944,15 +954,15 @@ left as it was, and that the app boots from the partition on Raspberry Pi's ROM 
 `ci/gdb-test.sh` runs it on the Pico 2 and the Pico with the GDB server on, and `ci/gdb-client.py`
 debugs it over the protocol as GDB would: halting on attach and on request, a breakpoint and a step,
 memory and registers through each core, the BKPT, programming flash, a reset that halts in the boot
-ROM, and a breakpoint with a condition set through `monitor`. `ci/debugger-test.sh` runs it under a script's `debug` commands instead, as the Debugger
-window would: watching, halting, a breakpoint and a step, breakpoints that translated code must stop
-at (inside a block, at a return address and at an interrupt handler), the BKPT halting and, once
-detached, raising a HardFault, and memory reads that leave a UART's FIFO and the SIO's FIFO as they
-were. `ci/stops-test.sh` checks the [stop commands](#breakpoints-and-stops) on the same program:
-data watches by variable and by address, a fault stop, breakpoints with a condition, a logged
-message, `after`, `once`, `core` and `disabled`, expressions, and the errors for mistyped ones.
-Given an FTP server UF2 for a WiFi board as well, it checks SD card stops and a network connect
-stop.
+ROM, and the names and a breakpoint with a condition that `monitor` takes. `ci/debugger-test.sh` runs it under a
+script's `debug` commands instead, as the Debugger window would: watching, halting, a breakpoint and
+a step, breakpoints that translated code must stop at (inside a block, at a return address and at an
+interrupt handler), the BKPT halting and, once detached, raising a HardFault, and memory reads that
+leave a UART's FIFO and the SIO's FIFO as they were. `ci/stops-test.sh` checks the [stop
+commands](#breakpoints-and-stops) on the same program: data watches by variable and by address, a
+fault stop, breakpoints with a condition, a logged message, `after`, `once`, `core` and `disabled`,
+expressions, `print` in each format, and the errors for mistyped ones. Given an FTP server UF2 for a
+WiFi board as well, it checks SD card stops and a network connect stop.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

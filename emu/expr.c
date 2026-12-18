@@ -297,6 +297,45 @@ uint32_t expr_peek(cpu_t *c, uint32_t addr, int size, bool *ok)
     return v;
 }
 
+static void string_at(cpu_t *c, uint32_t addr, char *out, size_t len)
+{
+    size_t at = 0;
+    for (uint32_t i = 0; c && i < 64 && at + 5 < len; i++) {
+        bool ok;
+        uint32_t ch = expr_peek(c, addr + i, 1, &ok);
+        if (!ok || !ch)
+            break;
+        if (ch == '\n')
+            at += (size_t)snprintf(out + at, len - at, "\\n");
+        else if (ch >= 0x20 && ch < 0x7f)
+            out[at++] = (char)ch;
+        else
+            at += (size_t)snprintf(out + at, len - at, "\\x%02x", (unsigned)ch);
+    }
+    out[at] = 0;
+}
+
+void expr_format(cpu_t *c, uint32_t v, char fmt, char *out, size_t len)
+{
+    if (fmt == 'd') {
+        snprintf(out, len, "%d", (int)(int32_t)v);
+    } else if (fmt == 'x') {
+        snprintf(out, len, "0x%x", (unsigned)v);
+    } else if (fmt == 'c' && v >= 0x20 && v < 0x7f) {
+        snprintf(out, len, "%c", (char)v);
+    } else if (fmt == 'c') {
+        snprintf(out, len, "\\x%02x", (unsigned)(v & 0xff));
+    } else if (fmt == 's') {
+        string_at(c, v, out, len);
+    } else if (fmt == 'f') {
+        float f;
+        memcpy(&f, &v, sizeof(f));
+        snprintf(out, len, "%g", (double)f);
+    } else {
+        snprintf(out, len, "%u", (unsigned)v);
+    }
+}
+
 static bool run(const expr_t *e, int n, cpu_t *c, uint32_t *out)
 {
     uint32_t st[EXPR_MAX_OPS];

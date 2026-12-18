@@ -2511,9 +2511,26 @@ struct debugger_t {
     int select_tab = -1;
     std::string sym_file;
     size_t sym_functions = 0, sym_variables = 0;
+    // The Watch tab's expressions. text is the value as shown, and before its text when the
+    // machine last moved on, so that what a step or run changed stands out.
+    struct watch_t {
+        std::string expr, text, before;
+        int fmt = 0;
+        bool ok = false, graph = false;
+        uint32_t value = 0;
+        uint64_t changed_ns = 0;
+        std::vector<float> history;
+    };
+    std::vector<watch_t> watches;
+    std::string watch_add;
+    int edit_watch = -1;
 } dbgw;
 
-enum { TAB_CODE, TAB_MEMORY, TAB_PERIPHERALS, TAB_BREAKPOINTS };
+enum { TAB_CODE, TAB_MEMORY, TAB_PERIPHERALS, TAB_BREAKPOINTS, TAB_WATCH };
+
+const char *const watch_formats[] = {"Decimal and hex", "Hex", "Decimal", "Signed", "Character", "Float", "String"};
+// The format each of those passes to picocalc_sim_dbg_format; a shows decimal with hex after.
+const char watch_format_chars[] = "axudcfs";
 
 uint32_t debugger_reg(const char *name)
 {
@@ -2565,6 +2582,38 @@ void debugger_read()
     }
     if (dbgw.hits.size() > 2048)
         dbgw.hits.erase(dbgw.hits.begin(), dbgw.hits.end() - 2048);
+    for (auto &w : dbgw.watches) {
+        char fmt = watch_format_chars[w.fmt], text[200];
+        uint32_t v = 0;
+        bool ok = picocalc_sim_dbg_format(dbgw.core, w.expr.c_str(), fmt == 'a' ? 'u' : fmt, &v, text, sizeof(text));
+        std::string shown = text;
+        if (ok && fmt == 'a') {
+            char hex[16];
+            snprintf(hex, sizeof(hex), " (0x%x)", v);
+            shown += hex;
+        }
+        if (ok && w.ok && shown != w.text)
+            w.changed_ns = dbgw.read_ns;
+        // While halted, only a change adds to the graph, so that time stands still on it too.
+        if (ok && (!dbgw.st.halted || !w.ok || v != w.value)) {
+            float f = fmt == 'd' ? (float)(int32_t)v : (float)v;
+            if (fmt == 'f')
+                memcpy(&f, &v, sizeof(f));
+            w.history.push_back(f);
+            if (w.history.size() > 600)
+                w.history.erase(w.history.begin(), w.history.end() - 600);
+        }
+        w.ok = ok;
+        w.value = v;
+        w.text = shown;
+    }
+}
+
+void debugger_add_watch(const std::string &expr)
+{
+    dbgw.watches.push_back({});
+    dbgw.watches.back().expr = expr;
+    dbgw.stale = true;
 }
 
 // Remembers the registers before the machine moves on, so that those it changes stand out after.
@@ -2573,6 +2622,8 @@ void debugger_moving()
     dbgw.before.clear();
     for (auto &r : dbgw.regs)
         dbgw.before.push_back(r.value);
+    for (auto &w : dbgw.watches)
+        w.before = w.text;
     dbgw.stale = true;
     dbgw.message.clear();
 }
@@ -3011,6 +3062,23 @@ void debugger_memory()
                     bool log = ImGui::MenuItem(label);
                     if (halt || log)
                         debugger_stop_command("watch %08x %d write%s", addr, len, log ? " log" : "");
+                    if (ImGui::MenuItem("Add to Watch")) {
+                        // A variable of 1, 2 or 4 bytes that starts here goes in by name.
+                        char name[96], expr[48];
+                        bool reg;
+                        uint32_t at;
+                        int size;
+                        picocalc_sim_dbg_symbol(addr, name, sizeof(name));
+                        if (name[0] && !strchr(name, '+') &&
+                            picocalc_sim_dbg_place(dbgw.core, name, &reg, &at, &size, expr, sizeof(expr)) && !reg &&
+                            at == addr) {
+                            debugger_add_watch(name);
+                        } else {
+                            snprintf(expr, sizeof(expr), "%s(0x%08x)", len == 4 ? "word" : "byte", addr);
+                            debugger_add_watch(expr);
+                        }
+                        dbgw.select_tab = TAB_WATCH;
+                    }
                     ImGui::EndPopup();
                 }
             } else {
@@ -3422,6 +3490,173 @@ void debugger_breakpoints()
     ImGui::EndChild();
 }
 
+// Sets a data watch that halts, or logs, when an expression's value changes.
+void debugger_watch_changes(const std::string &expr, bool log)
+{
+    char err[256];
+    bool reg;
+    uint32_t addr;
+    int size;
+    if (!picocalc_sim_dbg_place(dbgw.core, expr.c_str(), &reg, &addr, &size, err, sizeof(err))) {
+        dbgw.message = err;
+        return;
+    }
+    if (reg) {
+        dbgw.message = "The machine cannot stop when a register changes, only when memory does.";
+        return;
+    }
+    bool name = !expr.empty() && (isalpha((unsigned char)expr[0]) || expr[0] == '_') &&
+                std::all_of(expr.begin(), expr.end(), [](char ch) { return isalnum((unsigned char)ch) || ch == '_'; });
+    if (name)
+        debugger_stop_command("watch %s write changes%s", expr.c_str(), log ? " log" : "");
+    else
+        debugger_stop_command("watch %08x %d write changes%s", addr, size, log ? " log" : "");
+}
+
+void debugger_watch()
+{
+    float em = ImGui::GetFontSize();
+    ImGui::SetNextItemWidth(22 * em);
+    bool add = ImGui::InputTextWithHint("##add", "expression to watch", &dbgw.watch_add,
+                                        ImGuiInputTextFlags_EnterReturnsTrue);
+    tip("Such as counter, r0, *(sp + 8), byte(&flags) or buf_len * 2. As in C, a variable's name is its value and "
+        "&name its address; numbers are decimal unless they start with 0x");
+    if (add)
+        ImGui::SetKeyboardFocusHere(-1);
+    ImGui::SameLine();
+    add |= ImGui::Button("Add");
+    size_t a = dbgw.watch_add.find_first_not_of(" \t"), b = dbgw.watch_add.find_last_not_of(" \t");
+    if (add && a != std::string::npos) {
+        debugger_add_watch(dbgw.watch_add.substr(a, b - a + 1));
+        dbgw.watch_add.clear();
+    }
+    if (dbgw.watches.empty()) {
+        note("Nothing is watched. Add an expression above, or right-click a byte in Memory.");
+        return;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Remove all")) {
+        dbgw.watches.clear();
+        return;
+    }
+    int gone = -1;
+    if (ImGui::BeginTable("watches", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("Expression", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+        ImGui::TableSetupColumn("Show as");
+        ImGui::TableSetupColumn("");
+        ImGui::TableHeadersRow();
+        uint64_t now = picocalc_sim_mono_ns();
+        for (size_t i = 0; i < dbgw.watches.size(); i++) {
+            auto &w = dbgw.watches[i];
+            ImGui::PushID((int)i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::Selectable(w.expr.c_str(), false,
+                              ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap |
+                                  ImGuiSelectableFlags_AllowDoubleClick);
+            bool edit = ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+            if (ImGui::BeginPopupContextItem("watch")) {
+                if (ImGui::MenuItem("Halt when it changes"))
+                    debugger_watch_changes(w.expr, false);
+                if (ImGui::MenuItem("Log when it changes"))
+                    debugger_watch_changes(w.expr, true);
+                if (ImGui::MenuItem("Graph", nullptr, &w.graph) && w.graph)
+                    w.history.clear();
+                char err[160];
+                bool reg;
+                uint32_t addr;
+                int size;
+                if (picocalc_sim_dbg_place(dbgw.core, w.expr.c_str(), &reg, &addr, &size, err, sizeof(err)) && !reg &&
+                    ImGui::MenuItem("Show in Memory"))
+                    debugger_show_memory(addr);
+                if (ImGui::MenuItem("Copy value"))
+                    ImGui::SetClipboardText(w.text.c_str());
+                if (ImGui::MenuItem("Remove"))
+                    gone = (int)i;
+                ImGui::EndPopup();
+            }
+            ImGui::TableNextColumn();
+            if (dbgw.edit_watch == (int)i) {
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (dbgw.edit_focus) {
+                    ImGui::SetKeyboardFocusHere();
+                    dbgw.edit_focus = false;
+                }
+                if (ImGui::InputText("##edit", &dbgw.edit_text, ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    char err[256];
+                    if (!picocalc_sim_dbg_assign(dbgw.core, w.expr.c_str(), dbgw.edit_text.c_str(), err, sizeof(err)))
+                        dbgw.message = err;
+                    dbgw.edit_watch = -1;
+                    dbgw.stale = true;
+                } else if (ImGui::IsItemDeactivated()) {
+                    dbgw.edit_watch = -1;
+                }
+            } else if (!w.ok) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
+                ImGui::TextWrapped("%s", w.text.c_str());
+                ImGui::PopStyleColor();
+            } else {
+                // What the last step or run changed, or while running what changed in the last second.
+                bool changed = dbgw.st.halted ? !w.before.empty() && w.before != w.text
+                                              : w.changed_ns && now - w.changed_ns < 1000000000ull;
+                if (changed)
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.3f, 1.0f));
+                ImGui::TextWrapped("%s", w.text.c_str());
+                if (changed)
+                    ImGui::PopStyleColor();
+                edit |= ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+            }
+            if (edit) {
+                char err[256];
+                bool reg;
+                uint32_t addr;
+                int size;
+                if (!picocalc_sim_dbg_place(dbgw.core, w.expr.c_str(), &reg, &addr, &size, err, sizeof(err))) {
+                    dbgw.message = err;
+                } else if (reg && !dbgw.st.halted) {
+                    dbgw.message = "A register can be changed only while the machine is halted.";
+                } else {
+                    char value[32];
+                    snprintf(value, sizeof(value), watch_format_chars[w.fmt] == 'x' ? "0x%x" : "%u", w.value);
+                    dbgw.edit_text = value;
+                    dbgw.edit_watch = (int)i;
+                    dbgw.edit_focus = true;
+                    dbgw.message.clear();
+                }
+            }
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(ImGui::CalcTextSize("Decimal and hex").x + ImGui::GetFrameHeight() +
+                                    2 * ImGui::GetStyle().FramePadding.x);
+            ImGui::Combo("##fmt", &w.fmt, watch_formats, IM_ARRAYSIZE(watch_formats));
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton("Remove"))
+                gone = (int)i;
+            if (w.graph) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(1);
+                if (w.history.size() < 2) {
+                    ImGui::TextDisabled("The graph starts as the value is read.");
+                } else {
+                    auto [lo, hi] = std::minmax_element(w.history.begin(), w.history.end());
+                    char range[64];
+                    snprintf(range, sizeof(range), "%g to %g", (double)*lo, (double)*hi);
+                    ImGui::PlotLines("##graph", w.history.data(), (int)w.history.size(), 0, range, FLT_MAX, FLT_MAX,
+                                     ImVec2(-FLT_MIN, 4 * em));
+                }
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (gone >= 0) {
+        dbgw.watches.erase(dbgw.watches.begin() + gone);
+        dbgw.edit_watch = -1;
+    }
+    note("Values are read ten times a second as the core shown sees them, changes standing out. Double-click a "
+         "value to change it; right-click a row to halt or log when it changes, or to graph it.");
+}
+
 void debugger_contents()
 {
     if (dbgw.stale || picocalc_sim_mono_ns() - dbgw.read_ns > 100000000ull)
@@ -3447,6 +3682,10 @@ void debugger_contents()
         }
         if (ImGui::BeginTabItem("Breakpoints", nullptr, flags(TAB_BREAKPOINTS))) {
             debugger_breakpoints();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Watch", nullptr, flags(TAB_WATCH))) {
+            debugger_watch();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

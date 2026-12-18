@@ -416,6 +416,38 @@ bool picocalc_sim_dbg_eval(int core, const char *text, bool address, uint32_t *v
     return ok;
 }
 
+bool picocalc_sim_dbg_format(int core, const char *text, char fmt, uint32_t *value, char *out, size_t len)
+{
+    picocalc_sim_machine_lock();
+    bool ok = picocalc_sim_dbg_eval(core, text, false, value, out, len);
+    if (ok)
+        expr_format(&debug_chip()->core[core], *value, fmt, out, len);
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
+bool picocalc_sim_dbg_place(int core, const char *text, bool *reg, uint32_t *addr, int *size, char *err,
+                            size_t errlen)
+{
+    expr_t e;
+    expr_place_t p;
+    picocalc_sim_machine_lock();
+    chip_t *m = debug_chip();
+    cpu_t *c = m && valid_core(core) ? &m->core[core] : NULL;
+    bool ok = c != NULL;
+    if (!ok)
+        snprintf(err, errlen, "No machine is running.");
+    if (ok && (ok = expr_parse(text, false, &e, err, errlen)) && !(ok = expr_place(&e, c, &p)))
+        snprintf(err, errlen, "\"%.60s\" is a value worked out from others, held in no register or memory.", text);
+    if (ok) {
+        *reg = p.reg;
+        *addr = p.addr;
+        *size = p.size;
+    }
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
 bool picocalc_sim_dbg_address(int core, const char *expr, uint32_t *addr)
 {
     char err[160];
