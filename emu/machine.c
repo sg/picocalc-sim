@@ -980,9 +980,17 @@ bool debug_target(debug_target_t *t)
     return ok;
 }
 
+// Translated blocks end at breakpoints, so they are made again for the new set.
+static void breakpoints_changed(void)
+{
+    if (chip_ready)
+        cpu_code_changed(&chip);
+}
+
 // Takes away the owner's claim on each breakpoint, and the breakpoints no one else set.
 static void drop_breakpoints(unsigned owner)
 {
+    int before = dbg.nbp;
     for (int i = 0; i < dbg.nbp;) {
         dbg.bp_owners[i] &= (uint8_t)~owner;
         if (dbg.bp_owners[i]) {
@@ -994,6 +1002,8 @@ static void drop_breakpoints(unsigned owner)
             dbg.bp_hits[i] = dbg.bp_hits[dbg.nbp];
         }
     }
+    if (dbg.nbp != before)
+        breakpoints_changed();
 }
 
 void debug_attach(int client, bool on)
@@ -1201,6 +1211,7 @@ bool debug_breakpoint(int client, uint32_t addr, bool set)
             dbg.bp[dbg.nbp] = addr;
             dbg.bp_hits[dbg.nbp] = 0;
             dbg.bp_owners[dbg.nbp++] = bit;
+            breakpoints_changed();
         }
     } else if (set) {
         dbg.bp_owners[i] |= bit;
@@ -1209,6 +1220,7 @@ bool debug_breakpoint(int client, uint32_t addr, bool set)
         dbg.bp[i] = dbg.bp[dbg.nbp];
         dbg.bp_owners[i] = dbg.bp_owners[dbg.nbp];
         dbg.bp_hits[i] = dbg.bp_hits[dbg.nbp];
+        breakpoints_changed();
     }
     picocalc_sim_machine_unlock();
     return ok;

@@ -2550,8 +2550,11 @@ static void *jit_code_for(chip_t *m, block_t *b)
     if (code) {
         b->jit = code;
         b->jit_epoch = J.epoch;
-        jx.lookup[jit_hash(pc)].pc = pc;
-        jx.lookup[jit_hash(pc)].code = code;
+        // Native code finds blocks through the table, and must not go straight into a breakpoint.
+        if (!b->bp) {
+            jx.lookup[jit_hash(pc)].pc = pc;
+            jx.lookup[jit_hash(pc)].code = code;
+        }
     }
     return code;
 }
@@ -2601,7 +2604,7 @@ static bool jit_run(cpu_t *c, block_t *b, uint64_t until)
         if (c->ns || m->code_flush)
             return false;
         block_t *nb = block_find(m, npc);
-        if (!nb)
+        if (!nb || nb->bp)
             return false;
         code = jit_code_for(m, nb);
         if (!code) {

@@ -42,6 +42,8 @@ struct block {
     uint16_t n, bytes;
     bool fixed; // from ROM or flash
     uint8_t nrun; // how many of the ops block_run may run: up to an IT instruction, if any
+    // Starts at a breakpoint, so control only enters it from cpu_run, which checks for one first.
+    bool bp;
     // The blocks control went on to from here, fall-through first, checked like any other.
     uint32_t link_pc[2];
     block_t *link[2];
@@ -797,9 +799,20 @@ static inline bool is_it(uint16_t hw1)
     return (hw1 & 0xff00) == 0xbf00 && (hw1 & 0xf);
 }
 
+// While breakpoints are set, a block ends before any instruction that has one.
+static bool bp_at(const chip_t *m, uint32_t a)
+{
+    const debug_t *d = m->dbg;
+    for (int i = 0; d && i < d->nbp; i++)
+        if (d->bp[i] == a)
+            return true;
+    return false;
+}
+
 // Adds the instructions an IT instruction at b->ops[n - 1] covers, returning the new count, or 0
-// if they do not all fit or one would end the block early.
-static unsigned block_add_it(block_t *b, unsigned n, const uint8_t *page, uint32_t *ap, uint32_t *linep, bool xip)
+// if they do not all fit or one would end the block early or has a breakpoint.
+static unsigned block_add_it(chip_t *m, block_t *b, unsigned n, const uint8_t *page, uint32_t *ap, uint32_t *linep,
+                             bool xip)
 {
     unsigned len = 4 - (unsigned)__builtin_ctz(b->ops[n - 1].hw1 & 0xf);
     uint32_t a = *ap, line = *linep;
@@ -811,7 +824,7 @@ static unsigned block_add_it(block_t *b, unsigned n, const uint8_t *page, uint32
             return 0;
         uint16_t hw1 = rd16le(page + (a & 0xffff));
         bool wide = (hw1 >> 11) >= 0x1d;
-        if ((wide && ((a + 2) & 0xffff) == 0) || is_it(hw1))
+        if ((wide && ((a + 2) & 0xffff) == 0) || is_it(hw1) || bp_at(m, a))
             return 0;
         dop_t *d = &b->ops[n++];
         d->pc = a;
@@ -866,6 +879,8 @@ static bool block_build(chip_t *m, block_t *b, uint32_t pc, const uint8_t *page)
     uint32_t a = pc, line = 1;
     unsigned n = 0, nrun = 0;
     while (n < BLK_MAX) {
+        if (n && bp_at(m, a))
+            break;
         uint16_t hw1 = rd16le(page + (a & 0xffff));
         bool wide = (hw1 >> 11) >= 0x1d;
         // Both halves of an instruction must come from this page.
@@ -893,7 +908,7 @@ static bool block_build(chip_t *m, block_t *b, uint32_t pc, const uint8_t *page)
         a += d->lf & LF_LEN;
         if (!wide && is_it(hw1)) {
             uint32_t a2 = a, line2 = line;
-            unsigned n2 = block_add_it(b, n, page, &a2, &line2, xip);
+            unsigned n2 = block_add_it(m, b, n, page, &a2, &line2, xip);
             if (n2) {
                 nrun = n;
                 n = n2;
@@ -925,6 +940,7 @@ static bool block_build(chip_t *m, block_t *b, uint32_t pc, const uint8_t *page)
     b->tag = pc | 1;
     b->gen = fixed_gen(m, pc);
     b->fixed = fixed;
+    b->bp = bp_at(m, pc);
     b->jit = NULL;
     b->n = (uint16_t)n;
     b->nrun = (uint8_t)(nrun ? nrun : n);
@@ -1047,6 +1063,8 @@ static void block_run(cpu_t *c, block_t *b, uint64_t until)
                 b->link_pc[k] = npc;
                 b->link[k] = nb;
             }
+            if (unlikely(nb->bp))
+                break;
             b = nb;
             d = b->ops;
             end = b->ops + b->nrun;

@@ -705,9 +705,11 @@ cannot be done is logged with its line number.
   decoded once into blocks of small handlers (`emu/block.inc`) and reused while the code they came
   from is unchanged, and on x86-64 hosts each block is then translated to native code
   (`emu/jit.inc`). Both behave exactly as stepping one instruction at a time:
-  `PICOCALC_SIM_NO_JIT=1` keeps to the block handlers and `PICOCALC_SIM_NO_BLOCKS=1` steps. The
-  RP2040's Cortex-M0+ cores run the ARMv6-M subset the same way, faulting on what the M0+ lacks
-  (unaligned accesses, Thumb-2 instructions other than BL, MSR, MRS and the barriers).
+  `PICOCALC_SIM_NO_JIT=1` keeps to the block handlers and `PICOCALC_SIM_NO_BLOCKS=1` steps.
+  Breakpoints keep both in use: a block ends before any instruction with a breakpoint, and control
+  never runs straight into one, so it comes back to check there first. The RP2040's Cortex-M0+
+  cores run the ARMv6-M subset the same way, faulting on what the M0+ lacks (unaligned accesses,
+  Thumb-2 instructions other than BL, MSR, MRS and the barriers).
 - **Security extension.** Each Cortex-M33 has Secure and Non-secure states, with their banked
   stack pointers, masks, CONTROL, SysTicks and system control registers (Secure code reaches the
   Non-secure ones through the alias at `0xe002e000`), the SAU and the RP2350's IDAU, secure
@@ -890,8 +892,10 @@ left as it was, and that the app boots from the partition on Raspberry Pi's ROM 
 debugs it over the protocol as GDB would: halting on attach and on request, a breakpoint and a step,
 memory and registers through each core, the BKPT, programming flash, and a reset that halts in the
 boot ROM. `ci/debugger-test.sh` runs it under a script's `debug` commands instead, as the Debugger
-window would: watching, halting, a breakpoint and a step, the BKPT halting and, once detached,
-raising a HardFault, and memory reads that leave a UART's FIFO and the SIO's FIFO as they were.
+window would: watching, halting, a breakpoint and a step, breakpoints that translated code must stop
+at (inside a block, at a return address and at an interrupt handler), the BKPT halting and, once
+detached, raising a HardFault, and memory reads that leave a UART's FIFO and the SIO's FIFO as they
+were.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

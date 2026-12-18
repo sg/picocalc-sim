@@ -1650,8 +1650,7 @@ static uint32_t scs_read(cpu_t *c, uint32_t off, bool ns)
 static void sau_changed(cpu_t *c)
 {
     c->fw_size = c->dw_size = 0;
-    c->m->code_flush = true;
-    c->m->core[0].check_exc = c->m->core[1].check_exc = true;
+    cpu_code_changed(c->m);
 }
 
 static void scs_write(cpu_t *c, uint32_t off, uint32_t v, bool ns)
@@ -2384,6 +2383,12 @@ void cpu_flush_code(void)
     jit_forget();
 }
 
+void cpu_code_changed(chip_t *m)
+{
+    m->code_flush = true;
+    m->core[0].check_exc = m->core[1].check_exc = true;
+}
+
 // Whether the core stands at one of a debugger's breakpoints, other than the one it was just
 // resumed at.
 static bool at_breakpoint(cpu_t *c)
@@ -2406,34 +2411,6 @@ static bool at_breakpoint(cpu_t *c)
     return false;
 }
 
-// With breakpoints set, each instruction's address is looked at before it runs, which predecoded
-// blocks, running several at a time, cannot do.
-static void run_to_breakpoint(cpu_t *c, uint64_t until)
-{
-    chip_t *m = c->m;
-    while (c->t < until) {
-        if (unlikely(c->check_exc)) {
-            if (unlikely(m->code_flush)) {
-                m->code_flush = false;
-                cpu_flush_code();
-            }
-            check_exceptions(c);
-            if (c->state != CPU_RUN)
-                sleep_check(c);
-        }
-        if (c->state != CPU_RUN)
-            return;
-        if (at_breakpoint(c)) {
-            c->state = CPU_HALT;
-            return;
-        }
-        c->cyc = 0;
-        step(c);
-        c->insns++;
-        c->t += (uint64_t)c->cyc * m->sys_ps;
-    }
-}
-
 void cpu_run(cpu_t *c, uint64_t until)
 {
     chip_t *m = c->m;
@@ -2444,10 +2421,6 @@ void cpu_run(cpu_t *c, uint64_t until)
     bool careful = false;
     if (c->state == CPU_WFI || c->state == CPU_WFE)
         sleep_check(c);
-    if (unlikely(m->dbg && m->dbg->nbp)) {
-        run_to_breakpoint(c, until);
-        return;
-    }
     while (c->t < until) {
         if (unlikely(c->check_exc)) {
             if (unlikely(m->code_flush)) {
@@ -2460,6 +2433,12 @@ void cpu_run(cpu_t *c, uint64_t until)
         }
         if (unlikely(c->state != CPU_RUN))
             return;
+        // Blocks end before a breakpoint and never run straight into one, so control comes back
+        // here to look before each instruction that has one.
+        if (unlikely(m->dbg && m->dbg->nbp) && at_breakpoint(c)) {
+            c->state = CPU_HALT;
+            return;
+        }
         if (likely(use_blocks && !c->itstate && !c->ns)) {
             block_t *b = block_find(m, c->r[15]);
             if (likely(b)) {

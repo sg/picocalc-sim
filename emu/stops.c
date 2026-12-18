@@ -71,7 +71,7 @@ static void changed(void)
     if (!m)
         return;
     chip_rebuild_pages(m);
-    m->code_flush = true;
+    cpu_code_changed(m);
 }
 
 void debug_stops_pages(chip_t *m)
