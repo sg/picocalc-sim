@@ -518,8 +518,11 @@ static bool debug_noticed(void)
         return false;
     int core = chip.core[0].state == CPU_HALT ? 0 : chip.core[1].state == CPU_HALT ? 1 : -1;
     bool stop = atomic_exchange(&dbg.stop_req, false);
-    if (core < 0 && !stop && !atomic_exchange(&dbg.halt_req, false))
+    if (core < 0 && !stop && !atomic_exchange(&dbg.halt_req, false)) {
+        // A breakpoint set to stop once keeps its place while the machine is halted there.
+        debug_stops_tidy();
         return false;
+    }
     // SIGTRAP for a breakpoint or stop, SIGINT for the debugger's own request.
     debug_halt_all(core >= 0 || stop ? 5 : 2, core >= 0 ? core : dbg.stop_core);
     return true;
@@ -999,7 +1002,6 @@ static void drop_breakpoints(unsigned owner)
             dbg.nbp--;
             dbg.bp[i] = dbg.bp[dbg.nbp];
             dbg.bp_owners[i] = dbg.bp_owners[dbg.nbp];
-            dbg.bp_hits[i] = dbg.bp_hits[dbg.nbp];
         }
     }
     if (dbg.nbp != before)
@@ -1209,7 +1211,6 @@ bool debug_breakpoint(int client, uint32_t addr, bool set)
         ok = dbg.nbp < DEBUG_MAX_BREAKPOINTS;
         if (ok) {
             dbg.bp[dbg.nbp] = addr;
-            dbg.bp_hits[dbg.nbp] = 0;
             dbg.bp_owners[dbg.nbp++] = bit;
             breakpoints_changed();
         }
@@ -1219,7 +1220,6 @@ bool debug_breakpoint(int client, uint32_t addr, bool set)
         dbg.nbp--;
         dbg.bp[i] = dbg.bp[dbg.nbp];
         dbg.bp_owners[i] = dbg.bp_owners[dbg.nbp];
-        dbg.bp_hits[i] = dbg.bp_hits[dbg.nbp];
         breakpoints_changed();
     }
     picocalc_sim_machine_unlock();
@@ -1238,17 +1238,6 @@ int debug_breakpoints(int client, uint32_t *addrs, int max)
         }
     picocalc_sim_machine_unlock();
     return n;
-}
-
-uint32_t debug_breakpoint_hits(uint32_t addr)
-{
-    picocalc_sim_machine_lock();
-    uint32_t hits = 0;
-    for (int i = 0; i < dbg.nbp; i++)
-        if (dbg.bp[i] == (addr & ~1u))
-            hits = dbg.bp_hits[i];
-    picocalc_sim_machine_unlock();
-    return hits;
 }
 
 bool debug_reset(bool halt)

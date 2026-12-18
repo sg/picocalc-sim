@@ -48,7 +48,7 @@ debug run
 debug wait 3000
 debug dump $work/irq.txt
 debug clear pc
-debug write release 7
+debug set release 7
 debug run
 debug wait 5000
 debug dump $work/bkpt.txt

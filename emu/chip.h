@@ -401,7 +401,6 @@ typedef struct debug {
     int nbp;
     uint32_t bp[DEBUG_MAX_BREAKPOINTS];
     uint8_t bp_owners[DEBUG_MAX_BREAKPOINTS];
-    uint32_t bp_hits[DEBUG_MAX_BREAKPOINTS];
 } debug_t;
 
 struct chip {

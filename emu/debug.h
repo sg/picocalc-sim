@@ -12,8 +12,9 @@
 // the machine's lock; those that look at the chip fail while no machine is running.
 
 // Who attaches and sets breakpoints, so that one detaching leaves the other's breakpoints in place.
-// The window's step over sets a breakpoint of its own kind, which it takes away once it stops.
-enum { DEBUG_GDB, DEBUG_WINDOW, DEBUG_STEP_OVER };
+// The window's step over sets a breakpoint of its own kind, which it takes away once it stops, and
+// the code stops below share one more, as each decides for itself whether to halt.
+enum { DEBUG_GDB, DEBUG_WINDOW, DEBUG_STEP_OVER, DEBUG_STOPS };
 
 typedef struct {
     bool rp2040;
@@ -44,8 +45,6 @@ void debug_flash_done(void);
 bool debug_breakpoint(int client, uint32_t addr, bool set);
 // The client's breakpoints, up to max of them; returns how many it has.
 int debug_breakpoints(int client, uint32_t *addrs, int max);
-// How many times a core has stopped at the breakpoint at addr.
-uint32_t debug_breakpoint_hits(uint32_t addr);
 // Resets the chip as the Pico's reset button does, leaving it halted at the boot ROM's first
 // instruction or running.
 bool debug_reset(bool halt);
@@ -54,21 +53,30 @@ const char *debug_core_state(int core, char *buf, size_t len);
 // none is, and the symbols of the image last written.
 struct chip *debug_chip(void);
 const struct elf_symbols *debug_symbols(void);
+// The id cpu_debug_read takes for a register named as the Debugger window names it, such as r3,
+// sp, xpsr or s0.
+bool debug_register_id(const char *name, int *id);
 
-// Stops besides code breakpoints, which each debugger sets for itself and loses when it detaches:
-// data watches, and events in the emulated devices (SD card blocks, outgoing TCP connections) and
-// the cores (faults). Each either halts the machine or only logs that it happened. The script, the
-// GDB server's monitor and the Debugger window share one command language for them:
-//   watch <address> [<length>] [write|read|access] [changes|=<value>] [log]
-//   unwatch <address>|all
-//   on sd-write|sd-read [<first block> [<last block>]] [log]
-//   on net-connect [<host>][:<port>] [log]
-//   on fault [log]
+// Stops besides GDB's own breakpoints, which each debugger sets for itself and loses when it
+// detaches: breakpoints on code, with conditions and log messages; data watches; and events in the
+// emulated devices (SD card blocks, outgoing TCP connections) and the cores (faults). Each either
+// halts the machine or only logs that it happened. The script, the GDB server's monitor and the
+// Debugger window share one command language for them:
+//   break <address> [if <condition>] [log [<message>]]
+//   watch <variable or address> [<length>] [write|read|access] [changes|=<value>]
+//   on sd-write|sd-read [<first block> [<last block>]]
+//   on net-connect [<host>][:<port>]
+//   on fault
+// each followed by any of: log, halt, once, disabled, after <hits>, and except for the SD card and
+// network, core 0|1. Then:
+//   clear <address>      unwatch <variable or address>|all
 //   off sd-write|sd-read|net-connect|fault|all
-//   remove <id>          stops                events [<file>]
-// An address is hex, a register or a symbol with an optional +offset; a variable's watch covers its
-// size unless a length is given. Returns false with the reason in out; otherwise out says what was
-// done, or holds the list asked for.
+//   remove <id>          enable|disable <id>|all
+//   stops                events [<file>]
+// Addresses, conditions and the values a message shows in braces, as {r2} or {r1:s}, are
+// expressions as emu/expr.h describes. A condition runs on to the next of the words above, and a
+// breakpoint's log takes the rest of the line as its message. Returns false with the reason in out;
+// otherwise out says what was done, or holds the list asked for.
 bool debug_stop_command(int client, const char *line, char *out, size_t outlen);
 // GDB's watchpoints, of the kinds its Z2, Z3 and Z4 packets ask for: 1 write, 2 read, 3 access.
 bool debug_gdb_watch(bool set, uint32_t addr, uint32_t len, int access);
@@ -87,8 +95,13 @@ void debug_stop_reason_clear(void);
 struct chip;
 void debug_stops_pages(struct chip *m);
 void debug_watch_access(struct chip *m, cpu_t *c, uint32_t addr, int size, uint32_t v, bool write);
-// A core has stopped at one of the user's breakpoints, for the list of events.
+// A core has stopped at one of GDB's breakpoints, for the list of events.
 void debug_breakpoint_hit(cpu_t *c, uint32_t pc);
+// A core has reached the address of one or more code stops: they count and log the hit when their
+// conditions hold, and the result is whether any of them halts.
+bool debug_code_stop(cpu_t *c, uint32_t pc);
+// Takes away the stops that were set to act only once and have, between slices.
+void debug_stops_tidy(void);
 // A fault taken, after the exception's entry, or the lockup it led to. exc is the exception taken
 // and from the one first raised, which differ when it escalated to HardFault.
 void debug_fault_taken(cpu_t *c, unsigned exc, unsigned from, uint32_t pc, const char *why, bool lockup);

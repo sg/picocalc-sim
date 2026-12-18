@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Debugs tests/gdb over picocalc-sim's GDB server as GDB would, and exits nonzero at the first
 thing that goes wrong: halting on attach and on request, a breakpoint, a step, write and read
-watchpoints, a fault stop set with monitor, memory and register access through each core, stopping
-at the firmware's BKPT and stepping past it, programming flash, and a reset that halts at the boot
-ROM's reset vector.
+watchpoints, a breakpoint with a condition and a fault stop set with monitor, memory and register
+access through each core, stopping at the firmware's BKPT and stepping past it, programming flash,
+and a reset that halts at the boot ROM's reset vector.
 
     ci/gdb-client.py PORT ELF
 """
@@ -171,6 +171,17 @@ def main():
     stop = g.ask("vCont;c")
     check(stop.startswith("T05") and ("rwatch:%x;" % release) in stop, "stopped once release was read: " + stop)
     check(g.ask("z3,%x,4" % release) == "OK", "read watchpoint removed")
+    # A breakpoint set with monitor decides for itself whether to halt, which GDB sees as a SIGTRAP.
+    target = g.read32(counter) + 3
+    g.console = ""
+    check(g.ask("qRcmd," + ("break count if counter == %d" % target).encode().hex()) == "OK" and
+          "Added" in g.console, "monitor break with a condition: " + g.console.strip())
+    stop = g.ask("vCont;c")
+    check(stop.startswith("T05") and g.reg(pc) == count and g.read32(counter) == target,
+          "stopped at count once counter was %d: %s" % (g.read32(counter), stop))
+    g.console = ""
+    check(g.ask("qRcmd," + b"clear count".hex()) == "OK" and "Removed 1 breakpoint." in g.console,
+          "monitor clear: " + g.console.strip())
     g.console = ""
     check(g.ask("qRcmd," + b"on fault".hex()) == "OK" and "Added" in g.console,
           "monitor on fault: " + g.console.strip())

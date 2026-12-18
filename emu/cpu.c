@@ -2389,8 +2389,8 @@ void cpu_code_changed(chip_t *m)
     m->core[0].check_exc = m->core[1].check_exc = true;
 }
 
-// Whether the core stands at one of a debugger's breakpoints, other than the one it was just
-// resumed at.
+// Whether the core stands at a breakpoint it must halt at, other than the one it was just resumed
+// at. A code stop there may only log, or wait for its condition.
 static bool at_breakpoint(cpu_t *c)
 {
     debug_t *d = c->m->dbg;
@@ -2402,11 +2402,13 @@ static bool at_breakpoint(cpu_t *c)
     }
     for (int i = 0; i < d->nbp; i++)
         if (d->bp[i] == pc) {
-            d->bp_hits[i]++;
-            // A step over's own breakpoint is no stop of the user's.
-            if (d->bp_owners[i] != 1u << DEBUG_STEP_OVER)
+            unsigned owners = d->bp_owners[i];
+            bool halt = owners & (1u << DEBUG_GDB | 1u << DEBUG_STEP_OVER);
+            if (owners & 1u << DEBUG_GDB)
                 debug_breakpoint_hit(c, pc);
-            return true;
+            if (owners & 1u << DEBUG_STOPS)
+                halt |= debug_code_stop(c, pc);
+            return halt;
         }
     return false;
 }

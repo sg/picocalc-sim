@@ -10,6 +10,7 @@
 #include "debug.h"
 #include "disasm.h"
 #include "elf.h"
+#include "expr.h"
 #include "picocalc-sim/debugger.h"
 #include "picocalc-sim/sim.h"
 
@@ -48,7 +49,7 @@ static const char *halt_reason(chip_t *m, int core)
     if (peek16(m, core, pc, &hw) && (hw & 0xff00) == 0xbe00)
         return "BKPT";
     uint32_t bps[DEBUG_MAX_BREAKPOINTS];
-    for (int client = DEBUG_GDB; client <= DEBUG_WINDOW; client++) {
+    for (int client = DEBUG_GDB; client <= DEBUG_STOPS; client++) {
         int n = debug_breakpoints(client, bps, DEBUG_MAX_BREAKPOINTS);
         for (int i = 0; i < n && i < DEBUG_MAX_BREAKPOINTS; i++)
             if (bps[i] == pc)
@@ -142,18 +143,6 @@ void picocalc_sim_dbg_detach(void)
     debug_attach(DEBUG_WINDOW, false);
 }
 
-bool picocalc_sim_dbg_breakpoint(uint32_t addr, bool set)
-{
-    if (set)
-        debug_attach(DEBUG_WINDOW, true);
-    return debug_breakpoint(DEBUG_WINDOW, addr, set);
-}
-
-int picocalc_sim_dbg_breakpoints(uint32_t *addrs, int max)
-{
-    return debug_breakpoints(DEBUG_WINDOW, addrs, max);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Registers
 
@@ -196,6 +185,25 @@ static const struct {
     {"psp_s", CPU_DREG_PSP_S, true},
 };
 
+bool debug_register_id(const char *name, int *id)
+{
+    for (size_t i = 0; i < sizeof(core_regs) / sizeof(core_regs[0]); i++)
+        if (!strcmp(name, core_regs[i].name)) {
+            *id = core_regs[i].id;
+            return true;
+        }
+    for (int i = 0; i < 32; i++)
+        if (!strcmp(name, fp_names[i])) {
+            *id = CPU_DREG_S0 + i;
+            return true;
+        }
+    if (!strcmp(name, "fpscr")) {
+        *id = CPU_DREG_FPSCR;
+        return true;
+    }
+    return false;
+}
+
 int picocalc_sim_dbg_registers(int core, picocalc_sim_dbg_reg_t *regs, int max)
 {
     picocalc_sim_machine_lock();
@@ -228,14 +236,6 @@ int picocalc_sim_dbg_registers(int core, picocalc_sim_dbg_reg_t *regs, int max)
 bool picocalc_sim_dbg_write_register(int core, int id, uint32_t value)
 {
     return debug_write_reg(core, id, value);
-}
-
-bool picocalc_sim_dbg_set_register(int core, const char *name, uint32_t value)
-{
-    for (size_t i = 0; i < sizeof(core_regs) / sizeof(core_regs[0]); i++)
-        if (!strcmp(name, core_regs[i].name))
-            return picocalc_sim_dbg_write_register(core, core_regs[i].id, value);
-    return false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -392,50 +392,54 @@ bool picocalc_sim_dbg_poke(int core, uint32_t addr, const uint8_t *buf, size_t l
     return debug_write_mem(core, addr, buf, len);
 }
 
+bool picocalc_sim_dbg_eval(int core, const char *text, bool address, uint32_t *value, char *err, size_t errlen)
+{
+    expr_t e;
+    picocalc_sim_machine_lock();
+    chip_t *m = debug_chip();
+    cpu_t *c = m && valid_core(core) ? &m->core[core] : NULL;
+    bool ok = expr_parse(text, address, &e, err, errlen);
+    if (ok && !(ok = expr_eval(&e, c, value)))
+        snprintf(err, errlen, "\"%.60s\" cannot be worked out: %s.", text,
+                 c ? "it reads memory that cannot be read, or divides by zero" : "no machine is running");
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
 bool picocalc_sim_dbg_address(int core, const char *expr, uint32_t *addr)
 {
-    char base[128];
-    while (isspace((unsigned char)*expr))
-        expr++;
-    snprintf(base, sizeof(base), "%s", expr);
-    long long offset = 0;
-    char *sign = NULL;
-    for (char *p = base + 1; *p; p++)
-        if (*p == '+' || *p == '-')
-            sign = p;
-    if (sign) {
-        char *end;
-        offset = strtoll(sign + 1, &end, 0);
-        if (end == sign + 1 || *end)
-            return false;
-        if (*sign == '-')
-            offset = -offset;
-        *sign = 0;
-    }
-    for (size_t n = strlen(base); n && isspace((unsigned char)base[n - 1]);)
-        base[--n] = 0;
-    if (!*base)
-        return false;
-    uint32_t v = 0, size;
-    bool func, found = false;
+    char err[160];
+    return picocalc_sim_dbg_eval(core, expr, true, addr, err, sizeof(err));
+}
+
+bool picocalc_sim_dbg_assign(int core, const char *place, const char *value, char *err, size_t errlen)
+{
+    expr_t pe, ve;
+    expr_place_t p;
+    uint32_t v;
+    err[0] = 0;
     picocalc_sim_machine_lock();
-    if (elf_symbol_find(debug_symbols(), base, &v, &size, &func)) {
-        found = true;
-    } else {
-        for (size_t i = 0; i < sizeof(core_regs) / sizeof(core_regs[0]) && !found; i++)
-            if (!strcmp(base, core_regs[i].name))
-                found = debug_read_reg(core, core_regs[i].id, &v);
+    chip_t *m = debug_chip();
+    cpu_t *c = m && valid_core(core) ? &m->core[core] : NULL;
+    bool ok = c != NULL;
+    if (!ok)
+        snprintf(err, errlen, "No machine is running.");
+    if (ok && (ok = expr_parse(place, false, &pe, err, errlen)) && !(ok = expr_place(&pe, c, &p)))
+        snprintf(err, errlen,
+                 "\"%.60s\" is not a register, a variable of 1, 2 or 4 bytes, or memory such as *p or byte(x).",
+                 place);
+    if (ok && (ok = expr_parse(value, false, &ve, err, errlen)) && !(ok = expr_eval(&ve, c, &v)))
+        snprintf(err, errlen, "\"%.60s\" cannot be worked out.", value);
+    if (ok && p.reg) {
+        ok = debug_write_reg(core, p.id, v);
+    } else if (ok) {
+        uint8_t bytes[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
+        ok = debug_write_mem(core, p.addr, bytes, (size_t)p.size);
     }
+    if (!ok && !err[0])
+        snprintf(err, errlen, "\"%.60s\" cannot be written.", place);
     picocalc_sim_machine_unlock();
-    if (!found) {
-        char *end;
-        unsigned long x = strtoul(base, &end, 16);
-        if (*end)
-            return false;
-        v = (uint32_t)x;
-    }
-    *addr = v + (uint32_t)offset;
-    return true;
+    return ok;
 }
 
 // ---------------------------------------------------------------------------------------------

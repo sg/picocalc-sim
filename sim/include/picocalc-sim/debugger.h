@@ -38,8 +38,9 @@ bool picocalc_sim_dbg_step_over(int core);
 // Runs until a core reaches addr, or until anything else halts the machine first.
 bool picocalc_sim_dbg_run_to(uint32_t addr);
 void picocalc_sim_dbg_detach(void);
+// Sets a plain breakpoint, or takes away all the window's breakpoints at addr.
 bool picocalc_sim_dbg_breakpoint(uint32_t addr, bool set);
-// The window's breakpoints, up to max of them; returns how many there are.
+// The addresses of the window's breakpoints, up to max of them; returns how many there are.
 int picocalc_sim_dbg_breakpoints(uint32_t *addrs, int max);
 
 typedef struct {
@@ -75,8 +76,14 @@ uint32_t picocalc_sim_dbg_back(int core, uint32_t addr, int before);
 void picocalc_sim_dbg_peek(int core, uint32_t addr, uint8_t *buf, bool *valid, size_t len);
 // Writes as a debug probe does, with the effects a write has; flash takes none.
 bool picocalc_sim_dbg_poke(int core, uint32_t addr, const uint8_t *buf, size_t len);
-// A hex address, a register name such as pc or sp, or a symbol with an optional +offset.
+// Works out an expression as emu/expr.h describes, with core's registers and memory: as an address,
+// in which a bare number is hex, or as a value. Returns false with the reason in err.
+bool picocalc_sim_dbg_eval(int core, const char *text, bool address, uint32_t *value, char *err, size_t errlen);
+// An address such as 20000818, &counter, main+0x10, sp or *ptr.
 bool picocalc_sim_dbg_address(int core, const char *expr, uint32_t *addr);
+// Writes the value of an expression to a register, a variable of 1, 2 or 4 bytes, or memory such as
+// *p or byte(x); flash takes no writes.
+bool picocalc_sim_dbg_assign(int core, const char *place, const char *value, char *err, size_t errlen);
 // "name+0x12" for an address in a function or variable, otherwise "".
 const char *picocalc_sim_dbg_symbol(uint32_t addr, char *buf, size_t len);
 
@@ -93,8 +100,8 @@ int picocalc_sim_dbg_views(const char **names, int max);
 // A view's rows, up to max of them; returns how many there are.
 int picocalc_sim_dbg_view(int view, picocalc_sim_dbg_row_t *rows, int max);
 
-// The window's stops, its code breakpoints first. A watch, device event or fault stop has an id to
-// remove it by; a code breakpoint is removed by its address.
+// The window's breakpoints and stops, in the order they were set, each with an id to remove, enable
+// or disable it by.
 enum {
     PICOCALC_SIM_STOP_CODE,
     PICOCALC_SIM_STOP_WATCH,
@@ -107,14 +114,20 @@ typedef struct {
     int id, kind;
     uint32_t addr;
     // Where it applies, such as "counter (20000a40), 4 bytes" or "blocks 100 to 200", and on what,
-    // such as "write, value changes".
+    // such as "write, value changes" or "executed if r2 > 512, after 3 hits".
     char what[128];
-    char when[64];
-    bool log;
+    char when[224];
+    bool enabled, log;
+    // The core it applies to, or -1 for either; a breakpoint's condition and log message, or "".
+    int core;
+    char cond[128];
+    char message[128];
     uint32_t hits;
 } picocalc_sim_dbg_stop_t;
 int picocalc_sim_dbg_stops(picocalc_sim_dbg_stop_t *out, int max);
 bool picocalc_sim_dbg_remove_stop(const picocalc_sim_dbg_stop_t *s);
+// Returns false with the reason in out when enabling a breakpoint finds no room for its address.
+bool picocalc_sim_dbg_enable_stop(int id, bool on, char *out, size_t len);
 // Runs one of the stop commands that emu/debug.h lists for the window, which it attaches; returns
 // false with the reason in out.
 bool picocalc_sim_dbg_command(const char *line, char *out, size_t len);
@@ -124,12 +137,13 @@ typedef struct {
     uint64_t seq;
     // Emulated time, in microseconds since the machine started.
     uint64_t us;
+    // The instruction it happened at and the memory it touched, where it has them.
+    bool has_pc, has_addr;
+    uint32_t pc, addr;
     char text[200];
 } picocalc_sim_dbg_hit_t;
 int picocalc_sim_dbg_hits(uint64_t after, picocalc_sim_dbg_hit_t *out, int max);
 void picocalc_sim_dbg_clear_hits(void);
-// Writes a register by its name in the register list, such as pc or r3.
-bool picocalc_sim_dbg_set_register(int core, const char *name, uint32_t value);
 // For the emulated devices, from the machine's thread: what a device stop may fire on. name is the
 // host name the firmware last looked up for ip, or NULL.
 void picocalc_sim_dbg_sd_block(bool write, uint32_t block);

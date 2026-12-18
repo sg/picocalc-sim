@@ -3,7 +3,11 @@
 # counter halts core 0 after count() stores it, naming the old and new values; the same watch set to
 # log lets the firmware run and logs each write; a read watch on release halts where main() reads
 # it; a watch for a value halts on the write that stores it; and a fault stop halts with the
-# HardFault that a branch to unmapped memory raises. Given an ftpserver UF2 for a W board as well,
+# HardFault that a branch to unmapped memory raises. Breakpoints on count() then halt only when
+# their condition holds, log a message with values in it and run on, let a number of hits go by and
+# go once they have halted, keep to one core, and wait while disabled; expressions follow C's rules
+# on unsigned values, a variable's name reads its value and &name gives its address, and mistakes
+# in a condition or message are named. Given an ftpserver UF2 for a W board as well,
 # it fails unless SD card reads and writes are logged and an active-mode FTP transfer, for which the
 # firmware connects to the host, halts the machine at the connect.
 #   ci/stops-test.sh PICOCALC_SIM MKCARD pico2|pico ELF [FTPSERVER.uf2]
@@ -56,7 +60,7 @@ debug run
 debug wait 3000
 debug dump $work/read.txt
 debug unwatch all
-debug write counter 0
+debug set counter 0
 debug watch counter =20
 debug run
 debug wait 3000
@@ -107,6 +111,110 @@ else
 fi
 check "the fault stop did not halt with the HardFault: $(first fault.txt)" 'first fault.txt | grep -qF "halted: $fault"'
 check "the stop list was not empty after off all" 'grep -q "No stops are set\.$" "$work/err.log"'
+
+cat >"$work/brk.pcs" <<EOF
+wait 1500
+debug set counter 0
+debug break count if counter == 30
+debug wait 5000
+debug dump $work/cond.txt &counter 4
+debug clear count
+debug break count log counter {counter}, lr {lr:x}, core {core}
+debug run
+wait 300
+debug halt
+debug clear count
+debug events $work/brk-log.txt
+debug set counter 0
+debug break count after 5 once
+debug run
+debug wait 3000
+debug dump $work/after.txt &counter 4
+debug stops
+debug break count core 1
+debug run
+wait 300
+debug dump $work/core1.txt
+debug halt
+debug clear count
+debug break count disabled
+debug stops
+debug run
+wait 300
+debug dump $work/disabled.txt
+debug enable all
+debug wait 3000
+debug dump $work/enabled.txt
+debug clear all
+debug set r0 (3 + 4) * 2
+debug set r1 = 7 - 10
+debug set r2 0xd0000000 > 0x20000000
+debug set r3 0 && *0xf0000000 == 1
+debug set r4 &counter + 4 / 2 << 1
+debug set r5 counter == word(&counter)
+debug set r6 -1 >> 28
+debug set r7 10 % 3 + !0 + ~0
+debug set counter = 1234
+debug set r8 counter
+debug write &counter 0x55
+debug break count if counter = 5
+debug break count if 1f > 1
+debug break count log {nosuch}
+debug dump $work/expr.txt &counter 4
+debug detach
+quit 0
+EOF
+timeout 120 "$picocalc_sim" --headless --console --flash none --no-card --board "$board" --timeout 60 \
+    ${PICOCALC_SIM_ROM:+--rom "$PICOCALC_SIM_ROM"} --script "$work/brk.pcs" "$elf" >"$work/brk-out.log" 2>"$work/brk.log"
+rc=$?
+for f in cond.txt brk-log.txt after.txt core1.txt disabled.txt enabled.txt expr.txt brk.log; do
+    [ -f "$work/$f" ] && tr -d '\r' <"$work/$f" >"$work/$f.lf" && mv "$work/$f.lf" "$work/$f"
+done
+if [ $rc -ne 0 ]; then
+    echo "FAIL $board: the breakpoint run ended with $rc"
+    sed 's/^/    /' "$work/brk-out.log" "$work/brk.log"
+    exit 1
+fi
+# counter's address, the memory a dump shows, and a register's value as core 0 has it.
+counter=$(sed -n '/^== Memory$/{n;s/ .*//p;}' "$work/cond.txt")
+memory() {
+    sed -n '/^== Memory$/{n;p;}' "$work/$1"
+}
+reg() {
+    sed -n "s/.*\b$2  *\([0-9a-f]\{8\}\).*/\1/p" "$work/$1" | sed -n 1p
+}
+# Succeeds if the counter values the logging breakpoint gave each add one to the last.
+logged_up() {
+    sed -n 's/.*(count): counter \([0-9]*\),.*/\1/p' "$work/brk-log.txt" | {
+        read -r last || exit 1
+        while read -r n; do
+            [ "$n" -eq $((last + 1)) ] || exit 1
+            last=$n
+        done
+    }
+}
+check "the breakpoint on count() if counter == 30 did not halt with counter at 30" \
+    'first cond.txt | grep -q "by core 0 at a breakpoint" && [ "$(memory cond.txt)" = "$counter  1e 00 00 00" ]'
+check "the logging breakpoint did not log counter, lr and core on each call, counting up" \
+    '[ "$(grep -c "core 0 at $hex (count): counter [0-9]*, lr 0x$hex, core 0$" "$work/brk-log.txt")" -ge 200 ] &&
+    logged_up'
+check "the breakpoint after 5 hits did not halt at the sixth, with counter at 5" \
+    'first after.txt | grep -q "by core 0 at a breakpoint" && [ "$(memory after.txt)" = "$counter  05 00 00 00" ]'
+check "the breakpoint set to halt once was still listed after it had" 'grep -q "No stops are set\.$" "$work/brk.log"'
+check "a breakpoint on count() for core 1 halted core 0" 'first core1.txt | grep -q ", running$"'
+check "the disabled breakpoint was not listed as disabled" \
+    'grep -q ": break count ($hex), disabled; halts, 0 hits$" "$work/brk.log"'
+check "the disabled breakpoint halted the machine" 'first disabled.txt | grep -q ", running$"'
+check "enabling the breakpoint did not halt at count()" 'first enabled.txt | grep -q "by core 0 at a breakpoint"'
+check "expressions did not give C's answers on unsigned values" \
+    '[ "$(reg expr.txt r0) $(reg expr.txt r1) $(reg expr.txt r2) $(reg expr.txt r3)" = "0000000e fffffffd 00000001 00000000" ] &&
+    [ "$(reg expr.txt r4)" = "$(printf %08x $(((0x$counter + 2) << 1)))" ] &&
+    [ "$(reg expr.txt r5) $(reg expr.txt r6) $(reg expr.txt r7)" = "00000001 0000000f 00000001" ]'
+check "setting counter and reading it back, then writing at &counter, did not work" \
+    '[ "$(reg expr.txt r8)" = "000004d2" ] && [ "$(memory expr.txt)" = "$counter  55 00 00 00" ]'
+check "a condition with = did not say to compare with ==" 'grep -q "if counter = 5: Compare with ==, not =\.$" "$work/brk.log"'
+check "a hex number without 0x was not named" 'grep -q "\"1f\" is not a number: hex numbers start with 0x\.$" "$work/brk.log"'
+check "an unknown name in a message was not named" 'grep -q "There is no register or symbol \"nosuch\"\.$" "$work/brk.log"'
 
 if [ -n "$ftpserver" ]; then
     mkdir "$work/card"
@@ -175,5 +283,11 @@ EOF
         tail -1 "$work/events.txt" | grep -q "TCP connect to 10\.0\.2\.2:"'
 fi
 
-[ -n "$fail" ] && exit 1
+if [ -n "$fail" ]; then
+    for f in err.log brk.log; do
+        echo "    --- $f"
+        sed 's/^/    /' "$work/$f"
+    done
+    exit 1
+fi
 echo "ok   stops on $board${ftpserver:+ and $(basename "$ftpserver")}"

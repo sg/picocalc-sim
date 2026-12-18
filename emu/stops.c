@@ -7,15 +7,17 @@
 #include "chip.h"
 #include "debug.h"
 #include "elf.h"
+#include "expr.h"
 #include "picocalc-sim/debugger.h"
 #include "picocalc-sim/sim.h"
 
-// The stops besides code breakpoints that emu/debug.h describes. They are changed and read only
-// with the machine's lock held, and they outlive the chip, as breakpoints do, so that a restart
-// keeps them.
+// The stops that emu/debug.h describes. They are changed and read only with the machine's lock
+// held, and they outlive the chip, as breakpoints do, so that a restart keeps them.
 
 #define MAX_STOPS 64
 #define HIT_LOG 2048
+#define MSG_VALUES 4
+#define MAX_WORDS 64
 
 enum { ACC_WRITE = 1, ACC_READ = 2 };
 enum { IF_ANY, IF_CHANGES, IF_EQUALS };
@@ -23,8 +25,14 @@ enum { IF_ANY, IF_CHANGES, IF_EQUALS };
 typedef struct {
     int id, kind, client;
     unsigned access, cond;
-    bool log;
-    // A watch's range and the value it waits for; an SD stop's first and last block.
+    bool log, enabled, once;
+    // A stop set to act once has, and goes at the next tidy.
+    bool spent;
+    // The core it applies to, or -1 for either; how many hits go by before it acts.
+    int core;
+    uint32_t after;
+    // A watch's range and the value it waits for; an SD stop's first and last block; a code
+    // breakpoint's address.
     uint32_t addr, len, value;
     // A network stop's host, as a dotted address or a name, and port; empty and 0 for any.
     char host[64];
@@ -32,10 +40,19 @@ typedef struct {
     // The address as it was given, for the list.
     char expr[64];
     uint32_t hits;
+    // A code breakpoint's condition and log message as given, and compiled. In msg each value the
+    // message shows is a \1 followed by its format letter.
+    char if_text[128], message[128];
+    bool has_if;
+    expr_t if_expr;
+    char msg[160];
+    int nvalues;
+    expr_t values[MSG_VALUES];
 } stop_t;
 
 static stop_t stops[MAX_STOPS];
 static int nstops, next_id = 1;
+static bool spent_any;
 static picocalc_sim_dbg_hit_t hit_log[HIT_LOG];
 static uint64_t hit_seq, hits_cleared;
 static char reason[256];
@@ -63,10 +80,33 @@ static const char *note(uint32_t addr, char *buf, size_t len)
     return buf;
 }
 
+static bool active(const stop_t *s)
+{
+    return s->enabled && !s->spent;
+}
+
+// The machine's breakpoints for code stops are those of every code stop that is on.
+static void sync_code(void)
+{
+    uint32_t have[DEBUG_MAX_BREAKPOINTS];
+    int n = debug_breakpoints(DEBUG_STOPS, have, DEBUG_MAX_BREAKPOINTS);
+    for (int i = 0; i < n && i < DEBUG_MAX_BREAKPOINTS; i++) {
+        bool wanted = false;
+        for (int k = 0; k < nstops && !wanted; k++)
+            wanted = stops[k].kind == PICOCALC_SIM_STOP_CODE && active(&stops[k]) && stops[k].addr == have[i];
+        if (!wanted)
+            debug_breakpoint(DEBUG_STOPS, have[i], false);
+    }
+    for (int k = 0; k < nstops; k++)
+        if (stops[k].kind == PICOCALC_SIM_STOP_CODE && active(&stops[k]))
+            debug_breakpoint(DEBUG_STOPS, stops[k].addr, true);
+}
+
 // The pages a watch covers go back into the tables, or come out, and translated code goes too, as
 // it may read a literal from SRAM straight from the page it was built against.
 static void changed(void)
 {
+    sync_code();
     chip_t *m = debug_chip();
     if (!m)
         return;
@@ -79,6 +119,8 @@ void debug_stops_pages(chip_t *m)
     m->watching = m->fault_stop = false;
     for (int i = 0; i < nstops; i++) {
         const stop_t *s = &stops[i];
+        if (!active(s))
+            continue;
         if (s->kind == PICOCALC_SIM_STOP_FAULT)
             m->fault_stop = true;
         if (s->kind != PICOCALC_SIM_STOP_WATCH)
@@ -94,20 +136,50 @@ void debug_stops_pages(chip_t *m)
     }
 }
 
-static void record(const chip_t *m, const char *text)
+static void record(const chip_t *m, const char *text, const uint32_t *pc, const uint32_t *addr)
 {
     picocalc_sim_dbg_hit_t *h = &hit_log[hit_seq % HIT_LOG];
+    memset(h, 0, sizeof(*h));
     h->seq = ++hit_seq;
     h->us = m ? m->now / PS_PER_US : 0;
+    if (pc) {
+        h->has_pc = true;
+        h->pc = *pc;
+    }
+    if (addr) {
+        h->has_addr = true;
+        h->addr = *addr;
+    }
     snprintf(h->text, sizeof(h->text), "%s", text);
 }
 
-// Logs what happened, then halts the machine if any stop that matched is set to. A core's own
-// access stops that core after the instruction making it, as a hardware watchpoint does; anything
-// else stops the machine at the end of the slice running.
-static void fire(chip_t *m, cpu_t *c, const char *text, bool halt, const stop_t *gdb_watch)
+// Whether a stop applies to what core c (NULL for DMA or a device) did, before its own test.
+static bool applies(const stop_t *s, const cpu_t *c)
 {
-    record(m, text);
+    return active(s) && (s->core < 0 || (c && c->id == s->core));
+}
+
+// Counts a hit of a stop whose test passed, and says whether it acts on it: not while its first
+// `after` hits go by, and only once if it was set to.
+static bool counts(stop_t *s)
+{
+    s->hits++;
+    if (s->hits <= s->after)
+        return false;
+    if (s->once) {
+        s->spent = true;
+        spent_any = true;
+    }
+    return true;
+}
+
+// Logs what happened, then halts the machine if any stop that acted is set to. A core's own access
+// stops that core after the instruction making it, as a hardware watchpoint does; anything else
+// stops the machine at the end of the slice running.
+static void fire(chip_t *m, cpu_t *c, const char *text, bool halt, const stop_t *gdb_watch, const uint32_t *pc,
+                 const uint32_t *addr)
+{
+    record(m, text, pc, addr);
     if (!halt)
         return;
     if (!reason[0]) {
@@ -126,17 +198,6 @@ static void fire(chip_t *m, cpu_t *c, const char *text, bool halt, const stop_t 
     }
 }
 
-// Reading memory for a watch's sake must leave the access it is part of as it was.
-static uint32_t peek(chip_t *m, cpu_t *c, uint32_t addr, int size, bool *ok)
-{
-    cpu_t *core = m->access_core;
-    uint32_t seccfg = m->access_seccfg;
-    uint32_t v = peek_read(c ? c : &m->core[0], addr, size, ok);
-    m->access_core = core;
-    m->access_seccfg = seccfg;
-    return v;
-}
-
 // The value a watch of up to 4 bytes covers once the access is done.
 static bool watched_value(chip_t *m, cpu_t *c, const stop_t *s, uint32_t addr, int size, uint32_t v, bool write,
                           uint32_t *out)
@@ -150,7 +211,7 @@ static bool watched_value(chip_t *m, cpu_t *c, const stop_t *s, uint32_t addr, i
             byte = (v >> (8 * (a - addr))) & 0xff;
         } else {
             bool ok;
-            byte = peek(m, c, a, 1, &ok);
+            byte = expr_peek(c ? c : &m->core[0], a, 1, &ok);
             if (!ok)
                 return false;
         }
@@ -167,12 +228,12 @@ void debug_watch_access(chip_t *m, cpu_t *c, uint32_t addr, int size, uint32_t v
     const stop_t *gdb_watch = NULL;
     for (int i = 0; i < nstops; i++) {
         stop_t *s = &stops[i];
-        if (s->kind != PICOCALC_SIM_STOP_WATCH || !(s->access & (write ? ACC_WRITE : ACC_READ)))
+        if (s->kind != PICOCALC_SIM_STOP_WATCH || !(s->access & (write ? ACC_WRITE : ACC_READ)) || !applies(s, c))
             continue;
         if ((uint64_t)addr + (uint64_t)size <= s->addr || (uint64_t)addr >= (uint64_t)s->addr + s->len)
             continue;
         if (write && !old_read) {
-            old = peek(m, c, addr, size, &old_ok);
+            old = expr_peek(c ? c : &m->core[0], addr, size, &old_ok);
             old_read = true;
         }
         if (s->cond == IF_CHANGES && write && old_ok && old == v)
@@ -180,7 +241,8 @@ void debug_watch_access(chip_t *m, cpu_t *c, uint32_t addr, int size, uint32_t v
         uint32_t now;
         if (s->cond == IF_EQUALS && (!watched_value(m, c, s, addr, size, v, write, &now) || now != s->value))
             continue;
-        s->hits++;
+        if (!counts(s))
+            continue;
         matched = true;
         if (!s->log) {
             halt = true;
@@ -212,7 +274,7 @@ void debug_watch_access(chip_t *m, cpu_t *c, uint32_t addr, int size, uint32_t v
         snprintf(text, sizeof(text), "%s read %d byte%s at %08x%s: %0*x%s", who, size, size > 1 ? "s" : "",
                  (unsigned)addr, at, size * 2, (unsigned)v, by);
     }
-    fire(m, c, text, halt, gdb_watch);
+    fire(m, c, text, halt, gdb_watch, c ? &c->cur_pc : NULL, &addr);
 }
 
 void debug_breakpoint_hit(cpu_t *c, uint32_t pc)
@@ -220,7 +282,84 @@ void debug_breakpoint_hit(cpu_t *c, uint32_t pc)
     char fn[96], text[200];
     snprintf(text, sizeof(text), "core %d reached a breakpoint at %08x%s", c->id, (unsigned)pc,
              note(pc, fn, sizeof(fn)));
-    record(c->m, text);
+    record(c->m, text, &pc, NULL);
+}
+
+// A string in memory for a message: printable characters as they are and the rest escaped.
+static void string_at(cpu_t *c, uint32_t addr, char *out, size_t len)
+{
+    size_t at = 0;
+    for (uint32_t i = 0; i < 64 && at + 5 < len; i++) {
+        bool ok;
+        uint32_t ch = expr_peek(c, addr + i, 1, &ok);
+        if (!ok || !ch)
+            break;
+        if (ch == '\n')
+            at += (size_t)snprintf(out + at, len - at, "\\n");
+        else if (ch >= 0x20 && ch < 0x7f)
+            out[at++] = (char)ch;
+        else
+            at += (size_t)snprintf(out + at, len - at, "\\x%02x", (unsigned)ch);
+    }
+    out[at] = 0;
+}
+
+static void format_message(const stop_t *s, cpu_t *c, char *out, size_t len)
+{
+    size_t at = 0;
+    int k = 0;
+    for (const char *p = s->msg; *p && at + 1 < len; p++) {
+        if (*p != '\1') {
+            out[at++] = *p;
+            continue;
+        }
+        char fmt = *++p, buf[160];
+        uint32_t v;
+        if (!expr_eval(&s->values[k++], c, &v))
+            snprintf(buf, sizeof(buf), "?");
+        else if (fmt == 'd')
+            snprintf(buf, sizeof(buf), "%d", (int)(int32_t)v);
+        else if (fmt == 'x')
+            snprintf(buf, sizeof(buf), "0x%x", (unsigned)v);
+        else if (fmt == 'c' && v >= 0x20 && v < 0x7f)
+            snprintf(buf, sizeof(buf), "%c", (char)v);
+        else if (fmt == 'c')
+            snprintf(buf, sizeof(buf), "\\x%02x", (unsigned)(v & 0xff));
+        else if (fmt == 's')
+            string_at(c, v, buf, sizeof(buf));
+        else
+            snprintf(buf, sizeof(buf), "%u", (unsigned)v);
+        for (const char *b = buf; *b && at + 1 < len; b++)
+            out[at++] = *b;
+    }
+    out[at] = 0;
+}
+
+bool debug_code_stop(cpu_t *c, uint32_t pc)
+{
+    bool halt = false;
+    for (int i = 0; i < nstops; i++) {
+        stop_t *s = &stops[i];
+        if (s->kind != PICOCALC_SIM_STOP_CODE || s->addr != pc || !applies(s, c))
+            continue;
+        uint32_t v;
+        if (s->has_if && (!expr_eval(&s->if_expr, c, &v) || !v))
+            continue;
+        if (!counts(s))
+            continue;
+        char fn[96], text[200];
+        note(pc, fn, sizeof(fn));
+        if (s->log && s->msg[0]) {
+            char message[160];
+            format_message(s, c, message, sizeof(message));
+            snprintf(text, sizeof(text), "core %d at %08x%.60s: %.100s", c->id, (unsigned)pc, fn, message);
+        } else {
+            snprintf(text, sizeof(text), "core %d reached a breakpoint at %08x%s", c->id, (unsigned)pc, fn);
+        }
+        record(c->m, text, &pc, NULL);
+        halt |= !s->log;
+    }
+    return halt;
 }
 
 static const char *exception_name(unsigned exc)
@@ -239,12 +378,13 @@ static const char *exception_name(unsigned exc)
 void debug_fault_taken(cpu_t *c, unsigned exc, unsigned from, uint32_t pc, const char *why, bool lockup)
 {
     bool matched = false, halt = false;
-    for (int i = 0; i < nstops; i++)
-        if (stops[i].kind == PICOCALC_SIM_STOP_FAULT) {
-            stops[i].hits++;
+    for (int i = 0; i < nstops; i++) {
+        stop_t *s = &stops[i];
+        if (s->kind == PICOCALC_SIM_STOP_FAULT && applies(s, c) && counts(s)) {
             matched = true;
-            halt |= !stops[i].log;
+            halt |= !s->log;
         }
+    }
     if (!matched)
         return;
     char fn[96], text[200];
@@ -257,7 +397,7 @@ void debug_fault_taken(cpu_t *c, unsigned exc, unsigned from, uint32_t pc, const
     else
         snprintf(text, sizeof(text), "core %d %s: %s at %08x%s", c->id, exception_name(exc), why, (unsigned)pc, fn);
     // A locked-up core cannot halt where it stands, so the machine stops around it.
-    fire(c->m, lockup ? NULL : c, text, halt, NULL);
+    fire(c->m, lockup ? NULL : c, text, halt, NULL, &pc, NULL);
 }
 
 void picocalc_sim_dbg_sd_block(bool write, uint32_t block)
@@ -267,8 +407,7 @@ void picocalc_sim_dbg_sd_block(bool write, uint32_t block)
     bool matched = false, halt = false;
     for (int i = 0; i < nstops; i++) {
         stop_t *s = &stops[i];
-        if (s->kind == kind && block >= s->addr && block <= s->len) {
-            s->hits++;
+        if (s->kind == kind && applies(s, NULL) && block >= s->addr && block <= s->len && counts(s)) {
             matched = true;
             halt |= !s->log;
         }
@@ -277,7 +416,7 @@ void picocalc_sim_dbg_sd_block(bool write, uint32_t block)
     if (matched && m) {
         char text[64];
         snprintf(text, sizeof(text), "SD card: %s block %u", write ? "wrote" : "read", (unsigned)block);
-        fire(m, NULL, text, halt, NULL);
+        fire(m, NULL, text, halt, NULL, NULL, NULL);
     }
     picocalc_sim_machine_unlock();
 }
@@ -314,9 +453,8 @@ void picocalc_sim_dbg_net_connect(uint32_t ip, uint16_t port, const char *name)
     bool matched = false, halt = false;
     for (int i = 0; i < nstops; i++) {
         stop_t *s = &stops[i];
-        if (s->kind == PICOCALC_SIM_STOP_NET_CONNECT && (!s->port || s->port == port) &&
-            host_matches(s->host, ip, name)) {
-            s->hits++;
+        if (s->kind == PICOCALC_SIM_STOP_NET_CONNECT && applies(s, NULL) && (!s->port || s->port == port) &&
+            host_matches(s->host, ip, name) && counts(s)) {
             matched = true;
             halt |= !s->log;
         }
@@ -327,7 +465,7 @@ void picocalc_sim_dbg_net_connect(uint32_t ip, uint16_t port, const char *name)
         snprintf(text, sizeof(text), "TCP connect to %u.%u.%u.%u:%u%s%s%s", (unsigned)(ip >> 24),
                  (unsigned)(ip >> 16) & 255, (unsigned)(ip >> 8) & 255, (unsigned)ip & 255, (unsigned)port,
                  name ? " (" : "", name ? name : "", name ? ")" : "");
-        fire(m, NULL, text, halt, NULL);
+        fire(m, NULL, text, halt, NULL, NULL, NULL);
     }
     picocalc_sim_machine_unlock();
 }
@@ -335,10 +473,14 @@ void picocalc_sim_dbg_net_connect(uint32_t ip, uint16_t port, const char *name)
 // ---------------------------------------------------------------------------------------------
 // The list
 
+#define NO_ROOM "No room for another breakpoint: the machine takes breakpoints at 64 addresses."
+
 static bool add(const stop_t *s, char *out, size_t len)
 {
     if (nstops == MAX_STOPS)
         return fail(out, len, "%s", "No room for another stop.");
+    if (s->kind == PICOCALC_SIM_STOP_CODE && s->enabled && !debug_breakpoint(DEBUG_STOPS, s->addr, true))
+        return fail(out, len, "%s", NO_ROOM);
     debug_attach(s->client, true);
     stops[nstops] = *s;
     stops[nstops].id = next_id++;
@@ -354,6 +496,19 @@ static void remove_at(int i)
     nstops--;
 }
 
+void debug_stops_tidy(void)
+{
+    if (!spent_any)
+        return;
+    spent_any = false;
+    for (int i = 0; i < nstops;)
+        if (stops[i].spent)
+            remove_at(i);
+        else
+            i++;
+    changed();
+}
+
 static void describe(const stop_t *s, picocalc_sim_dbg_stop_t *d)
 {
     memset(d, 0, sizeof(*d));
@@ -361,8 +516,27 @@ static void describe(const stop_t *s, picocalc_sim_dbg_stop_t *d)
     d->kind = s->kind;
     d->addr = s->addr;
     d->log = s->log;
+    d->enabled = s->enabled;
+    d->core = s->core;
     d->hits = s->hits;
+    snprintf(d->cond, sizeof(d->cond), "%s", s->if_text);
+    snprintf(d->message, sizeof(d->message), "%s", s->message);
     switch (s->kind) {
+    case PICOCALC_SIM_STOP_CODE: {
+        uint32_t off;
+        const char *name = elf_symbol_at(debug_symbols(), s->addr, &off);
+        if (name && off)
+            snprintf(d->what, sizeof(d->what), "%.80s+0x%x (%08x)", name, (unsigned)off, (unsigned)s->addr);
+        else if (name)
+            snprintf(d->what, sizeof(d->what), "%.80s (%08x)", name, (unsigned)s->addr);
+        else
+            snprintf(d->what, sizeof(d->what), "%08x", (unsigned)s->addr);
+        if (s->has_if)
+            snprintf(d->when, sizeof(d->when), "executed if %s", s->if_text);
+        else
+            snprintf(d->when, sizeof(d->when), "executed");
+        break;
+    }
     case PICOCALC_SIM_STOP_WATCH: {
         char hex[12];
         snprintf(hex, sizeof(hex), "%08x", (unsigned)s->addr);
@@ -401,15 +575,25 @@ static void describe(const stop_t *s, picocalc_sim_dbg_stop_t *d)
         snprintf(d->when, sizeof(d->when), "TCP connect");
         break;
     case PICOCALC_SIM_STOP_FAULT:
-        snprintf(d->what, sizeof(d->what), "any core");
+        if (s->core < 0)
+            snprintf(d->what, sizeof(d->what), "any core");
+        else
+            snprintf(d->what, sizeof(d->what), "core %d", s->core);
         snprintf(d->when, sizeof(d->when), "fault taken");
         break;
     }
+    size_t at = strlen(d->when);
+    if (s->after)
+        at += (size_t)snprintf(d->when + at, sizeof(d->when) - at, ", after %u hit%s", (unsigned)s->after,
+                               s->after == 1 ? "" : "s");
+    if (s->once && at < sizeof(d->when))
+        snprintf(d->when + at, sizeof(d->when) - at, ", once");
 }
 
 static const char *kind_word(int kind)
 {
     switch (kind) {
+    case PICOCALC_SIM_STOP_CODE: return "break";
     case PICOCALC_SIM_STOP_WATCH: return "watch";
     case PICOCALC_SIM_STOP_SD_WRITE: return "sd-write";
     case PICOCALC_SIM_STOP_SD_READ: return "sd-read";
@@ -419,31 +603,51 @@ static const char *kind_word(int kind)
     }
 }
 
-static int kind_of(const char *word)
+// The kinds the on and off commands take.
+static int event_kind(const char *word)
 {
-    for (int k = PICOCALC_SIM_STOP_WATCH; k <= PICOCALC_SIM_STOP_FAULT; k++)
+    for (int k = PICOCALC_SIM_STOP_SD_WRITE; k <= PICOCALC_SIM_STOP_FAULT; k++)
         if (!strcmp(word, kind_word(k)))
             return k;
     return -1;
 }
 
-// A stop as the text commands show it; only a watch's "when" says more than its kind does.
+// A stop as the text commands show it. A watch's "when" carries its hit options already.
 static void sentence(const stop_t *s, char *out, size_t len)
 {
     picocalc_sim_dbg_stop_t d;
     describe(s, &d);
-    const char *action = s->log ? "logs" : "halts";
-    if (s->kind == PICOCALC_SIM_STOP_WATCH)
-        snprintf(out, len, "watch %s, %s; %s", d.what, d.when, action);
+    int at;
+    if (s->kind == PICOCALC_SIM_STOP_CODE)
+        at = snprintf(out, len, "break %s%s%s", d.what, s->has_if ? " if " : "", s->if_text);
+    else if (s->kind == PICOCALC_SIM_STOP_WATCH)
+        at = snprintf(out, len, "watch %s, %s", d.what, d.when);
     else if (s->kind == PICOCALC_SIM_STOP_FAULT)
-        snprintf(out, len, "fault on any core; %s", action);
+        at = snprintf(out, len, "fault on %s", d.what);
     else
-        snprintf(out, len, "%s %s; %s", kind_word(s->kind), d.what, action);
+        at = snprintf(out, len, "%s %s", kind_word(s->kind), d.what);
+    char more[96] = "";
+    int m = 0;
+    if (s->core >= 0 && s->kind != PICOCALC_SIM_STOP_FAULT)
+        m += snprintf(more + m, sizeof(more) - (size_t)m, ", core %d", s->core);
+    if (s->kind != PICOCALC_SIM_STOP_WATCH && s->after)
+        m += snprintf(more + m, sizeof(more) - (size_t)m, ", after %u hit%s", (unsigned)s->after,
+                      s->after == 1 ? "" : "s");
+    if (s->kind != PICOCALC_SIM_STOP_WATCH && s->once)
+        m += snprintf(more + m, sizeof(more) - (size_t)m, ", once");
+    if (!s->enabled)
+        snprintf(more + m, sizeof(more) - (size_t)m, ", disabled");
+    if (at < 0 || (size_t)at >= len)
+        return;
+    if (s->log && s->message[0])
+        snprintf(out + at, len - (size_t)at, "%s; logs \"%s\"", more, s->message);
+    else
+        snprintf(out + at, len - (size_t)at, "%s; %s", more, s->log ? "logs" : "halts");
 }
 
 static void said(char *out, size_t len, const stop_t *s, const char *verb)
 {
-    char text[256];
+    char text[400];
     sentence(s, text, sizeof(text));
     snprintf(out, len, "%s %d: %s.", verb, s->id, text);
 }
@@ -460,36 +664,234 @@ static bool number(const char *s, uint32_t *v)
     return true;
 }
 
-static bool cmd_watch(int client, char **tok, int n, char *out, size_t len)
+// A command line split into words, each with where it starts, for the conditions and messages
+// that take the line's own text.
+typedef struct {
+    const char *line;
+    char buf[512];
+    char *tok[MAX_WORDS];
+    int at[MAX_WORDS];
+    int n;
+} words_t;
+
+static void split(words_t *w, const char *line)
 {
-    if (n < 2)
-        return fail(out, len, "%s", "watch needs an address, register or variable.");
-    stop_t s = {.kind = PICOCALC_SIM_STOP_WATCH, .client = client, .access = ACC_WRITE, .cond = IF_ANY};
-    if (!picocalc_sim_dbg_address(0, tok[1], &s.addr))
-        return fail(out, len, "\"%s\" is not an address, register or symbol.", tok[1]);
-    uint32_t sym_addr, sym_size, given = 0;
+    w->line = line;
+    w->n = 0;
+    snprintf(w->buf, sizeof(w->buf), "%s", line);
+    for (char *p = w->buf; *p && w->n < MAX_WORDS;) {
+        while (isspace((unsigned char)*p))
+            *p++ = 0;
+        if (!*p)
+            break;
+        w->at[w->n] = (int)(p - w->buf);
+        w->tok[w->n++] = p;
+        while (*p && !isspace((unsigned char)*p))
+            p++;
+    }
+}
+
+// The line's own text from word i to the end of word j - 1.
+static void text_of(const words_t *w, int i, int j, char *out, size_t len)
+{
+    int end = w->at[j - 1] + (int)strlen(w->tok[j - 1]);
+    snprintf(out, len, "%.*s", end - w->at[i], w->line + w->at[i]);
+}
+
+// The options every kind takes: returns 1 for one, 0 for a word that is not, and -1 for an error.
+static int option(stop_t *s, const words_t *w, int *i, char *out, size_t len)
+{
+    const char *t = w->tok[*i];
+    uint32_t v;
+    if (!strcmp(t, "log")) {
+        s->log = true;
+    } else if (!strcmp(t, "halt")) {
+        s->log = false;
+    } else if (!strcmp(t, "once")) {
+        s->once = true;
+    } else if (!strcmp(t, "disabled")) {
+        s->enabled = false;
+    } else if (!strcmp(t, "core")) {
+        if (*i + 1 >= w->n || !number(w->tok[*i + 1], &v) || v > 1)
+            return fail(out, len, "%s", "core takes 0 or 1."), -1;
+        if (s->kind == PICOCALC_SIM_STOP_SD_WRITE || s->kind == PICOCALC_SIM_STOP_SD_READ ||
+            s->kind == PICOCALC_SIM_STOP_NET_CONNECT)
+            return fail(out, len, "%s", "An SD card or network stop is not on a core."), -1;
+        s->core = (int)v;
+        ++*i;
+    } else if (!strcmp(t, "after")) {
+        if (*i + 1 >= w->n || !number(w->tok[*i + 1], &v))
+            return fail(out, len, "%s", "after takes a number of hits."), -1;
+        s->after = v;
+        ++*i;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+// Where an address the user gave points; the reason in out if nowhere.
+static bool address(const char *text, uint32_t *addr, char *out, size_t len)
+{
+    char err[200];
+    if (!picocalc_sim_dbg_eval(0, text, true, addr, err, sizeof(err)))
+        return fail(out, len, "%s", err);
+    return true;
+}
+
+// What watch and unwatch name: a variable's whole extent for its own name, the memory a place such
+// as *p or byte(x) reads, or else the address the expression gives, with *len 0.
+static bool watch_target(const char *text, uint32_t *addr, uint32_t *len, char *out, size_t outlen)
+{
+    uint32_t size;
     bool func;
-    if (elf_symbol_find(debug_symbols(), tok[1], &sym_addr, &sym_size, &func) && !func && sym_size)
-        s.len = sym_size;
-    for (int i = 2; i < n; i++) {
-        if (!strcmp(tok[i], "write"))
-            s.access = ACC_WRITE;
-        else if (!strcmp(tok[i], "read"))
-            s.access = ACC_READ;
-        else if (!strcmp(tok[i], "access"))
-            s.access = ACC_WRITE | ACC_READ;
-        else if (!strcmp(tok[i], "changes"))
-            s.cond = IF_CHANGES;
-        else if (tok[i][0] == '=' && number(tok[i] + 1, &s.value))
-            s.cond = IF_EQUALS;
-        else if (!strcmp(tok[i], "log"))
+    if (elf_symbol_find(debug_symbols(), text, addr, &size, &func) && !func) {
+        *len = size;
+        return true;
+    }
+    expr_t e;
+    expr_place_t p;
+    char err[200];
+    chip_t *m = debug_chip();
+    if (!expr_parse(text, true, &e, err, sizeof(err)))
+        return fail(out, outlen, "%s", err);
+    if (expr_place(&e, m ? &m->core[0] : NULL, &p) && !p.reg) {
+        *addr = p.addr;
+        *len = (uint32_t)p.size;
+        return true;
+    }
+    *len = 0;
+    return address(text, addr, out, outlen);
+}
+
+// A condition runs to the next of the options, of which core and after take a number.
+static bool ends_condition(const words_t *w, int j)
+{
+    const char *t = w->tok[j];
+    if (!strcmp(t, "log") || !strcmp(t, "halt") || !strcmp(t, "once") || !strcmp(t, "disabled"))
+        return true;
+    return (!strcmp(t, "core") || !strcmp(t, "after")) && j + 1 < w->n && isdigit((unsigned char)w->tok[j + 1][0]);
+}
+
+static bool compile_message(stop_t *s, char *out, size_t len)
+{
+    size_t at = 0;
+    s->nvalues = 0;
+    for (const char *p = s->message; *p;) {
+        bool doubled = (p[0] == '{' && p[1] == '{') || (p[0] == '}' && p[1] == '}');
+        if (doubled || *p != '{') {
+            if (at + 1 < sizeof(s->msg))
+                s->msg[at++] = *p;
+            p += doubled ? 2 : 1;
+            continue;
+        }
+        const char *end = strchr(p, '}');
+        if (!end)
+            return fail(out, len, "%s", "A { in the message has no } to close it.");
+        char inner[128], fmt = 'u';
+        snprintf(inner, sizeof(inner), "%.*s", (int)(end - p - 1), p + 1);
+        char *colon = strrchr(inner, ':');
+        if (colon) {
+            if (strlen(colon + 1) != 1 || !strchr("duxcs", colon[1]))
+                return fail(out, len, "\"%s\" is not a format: use d, u, x, c or s.", colon + 1);
+            fmt = colon[1];
+            *colon = 0;
+        }
+        if (s->nvalues == MSG_VALUES)
+            return fail(out, len, "%s", "A message can show at most 4 values.");
+        char err[200];
+        if (!expr_parse(inner, false, &s->values[s->nvalues], err, sizeof(err)))
+            return fail(out, len, "%s", err);
+        s->nvalues++;
+        if (at + 2 < sizeof(s->msg)) {
+            s->msg[at++] = '\1';
+            s->msg[at++] = fmt;
+        }
+        p = end + 1;
+    }
+    s->msg[at] = 0;
+    return true;
+}
+
+static bool cmd_break(int client, const words_t *w, char *out, size_t len)
+{
+    if (w->n < 2)
+        return fail(out, len, "%s", "break needs an address or a function.");
+    stop_t s = {.kind = PICOCALC_SIM_STOP_CODE, .client = client, .enabled = true, .core = -1};
+    if (!address(w->tok[1], &s.addr, out, len))
+        return false;
+    s.addr &= ~1u;
+    snprintf(s.expr, sizeof(s.expr), "%s", w->tok[1]);
+    for (int i = 2; i < w->n; i++) {
+        if (!strcmp(w->tok[i], "if")) {
+            int j = i + 1;
+            while (j < w->n && !ends_condition(w, j))
+                j++;
+            if (j == i + 1)
+                return fail(out, len, "%s", "if needs a condition.");
+            text_of(w, i + 1, j, s.if_text, sizeof(s.if_text));
+            char err[200];
+            if (!expr_parse(s.if_text, false, &s.if_expr, err, sizeof(err)))
+                return fail(out, len, "%s", err);
+            s.has_if = true;
+            i = j - 1;
+        } else if (!strcmp(w->tok[i], "log")) {
             s.log = true;
-        else if (!strcmp(tok[i], "halt"))
-            s.log = false;
-        else if (number(tok[i], &given) && given >= 1 && given <= 0x10000)
+            if (i + 1 < w->n) {
+                text_of(w, i + 1, w->n, s.message, sizeof(s.message));
+                size_t n = strlen(s.message);
+                if (n >= 2 && s.message[0] == '"' && s.message[n - 1] == '"') {
+                    memmove(s.message, s.message + 1, n - 2);
+                    s.message[n - 2] = 0;
+                }
+                if (!compile_message(&s, out, len))
+                    return false;
+            }
+            break;
+        } else {
+            int r = option(&s, w, &i, out, len);
+            if (r < 0)
+                return false;
+            if (!r)
+                return fail(out, len, "break does not know \"%s\".", w->tok[i]);
+        }
+    }
+    if (!add(&s, out, len))
+        return false;
+    said(out, len, &stops[nstops - 1], "Added");
+    return true;
+}
+
+static bool cmd_watch(int client, const words_t *w, char *out, size_t len)
+{
+    if (w->n < 2)
+        return fail(out, len, "%s", "watch needs a variable or an address.");
+    stop_t s = {.kind = PICOCALC_SIM_STOP_WATCH, .client = client, .access = ACC_WRITE, .cond = IF_ANY,
+                .enabled = true, .core = -1};
+    if (!watch_target(w->tok[1], &s.addr, &s.len, out, len))
+        return false;
+    uint32_t given;
+    for (int i = 2; i < w->n; i++) {
+        const char *t = w->tok[i];
+        int r;
+        if (!strcmp(t, "write"))
+            s.access = ACC_WRITE;
+        else if (!strcmp(t, "read"))
+            s.access = ACC_READ;
+        else if (!strcmp(t, "access"))
+            s.access = ACC_WRITE | ACC_READ;
+        else if (!strcmp(t, "changes"))
+            s.cond = IF_CHANGES;
+        else if (t[0] == '=' && number(t + 1, &s.value))
+            s.cond = IF_EQUALS;
+        else if ((r = option(&s, w, &i, out, len)) < 0)
+            return false;
+        else if (r)
+            continue;
+        else if (number(t, &given) && given >= 1 && given <= 0x10000)
             s.len = given;
         else
-            return fail(out, len, "watch does not know \"%s\".", tok[i]);
+            return fail(out, len, "watch does not know \"%s\".", t);
     }
     if (!s.len)
         s.len = 4;
@@ -497,34 +899,35 @@ static bool cmd_watch(int client, char **tok, int n, char *out, size_t len)
         return fail(out, len, "%s", "A watch compares a value of at most 4 bytes.");
     if (s.cond == IF_CHANGES && !(s.access & ACC_WRITE))
         return fail(out, len, "%s", "Only a write can change a value: watch writes or accesses.");
-    snprintf(s.expr, sizeof(s.expr), "%s", tok[1]);
+    snprintf(s.expr, sizeof(s.expr), "%s", w->tok[1]);
     if (!add(&s, out, len))
         return false;
     said(out, len, &stops[nstops - 1], "Added");
     return true;
 }
 
-static bool cmd_on(int client, char **tok, int n, char *out, size_t len)
+static bool cmd_on(int client, const words_t *w, char *out, size_t len)
 {
-    int kind = n >= 2 ? kind_of(tok[1]) : -1;
-    if (kind < 0 || kind == PICOCALC_SIM_STOP_WATCH)
+    int kind = w->n >= 2 ? event_kind(w->tok[1]) : -1;
+    if (kind < 0)
         return fail(out, len, "%s", "on needs sd-write, sd-read, net-connect or fault.");
-    stop_t s = {.kind = kind, .client = client, .addr = 0, .len = UINT32_MAX};
+    stop_t s = {.kind = kind, .client = client, .addr = 0, .len = UINT32_MAX, .enabled = true, .core = -1};
     int numbers = 0;
-    for (int i = 2; i < n; i++) {
+    for (int i = 2; i < w->n; i++) {
+        char *t = w->tok[i];
         uint32_t v;
-        if (!strcmp(tok[i], "log")) {
-            s.log = true;
-        } else if (!strcmp(tok[i], "halt")) {
-            s.log = false;
-        } else if ((kind == PICOCALC_SIM_STOP_SD_WRITE || kind == PICOCALC_SIM_STOP_SD_READ) && numbers < 2 &&
-                   number(tok[i], &v)) {
+        int r = option(&s, w, &i, out, len);
+        if (r < 0)
+            return false;
+        if (r)
+            continue;
+        if ((kind == PICOCALC_SIM_STOP_SD_WRITE || kind == PICOCALC_SIM_STOP_SD_READ) && numbers < 2 && number(t, &v)) {
             if (numbers++ == 0)
                 s.addr = s.len = v;
             else
                 s.len = v;
         } else if (kind == PICOCALC_SIM_STOP_NET_CONNECT && !s.host[0] && !s.port) {
-            char *colon = strrchr(tok[i], ':');
+            char *colon = strrchr(t, ':');
             if (colon) {
                 *colon = 0;
                 uint32_t port;
@@ -532,9 +935,9 @@ static bool cmd_on(int client, char **tok, int n, char *out, size_t len)
                     return fail(out, len, "\"%s\" is not a port.", colon + 1);
                 s.port = (uint16_t)port;
             }
-            snprintf(s.host, sizeof(s.host), "%s", tok[i]);
+            snprintf(s.host, sizeof(s.host), "%s", t);
         } else {
-            return fail(out, len, "on does not know \"%s\".", tok[i]);
+            return fail(out, len, "on does not know \"%s\".", t);
         }
     }
     if (s.addr > s.len)
@@ -545,24 +948,36 @@ static bool cmd_on(int client, char **tok, int n, char *out, size_t len)
     return true;
 }
 
-static bool cmd_off(int client, char **tok, int n, char *out, size_t len, bool watches)
+// clear, unwatch and off: the client's breakpoints at an address, its watches at one, or its
+// stops of a kind; or with all, every one of them.
+static bool cmd_off(int client, const words_t *w, char *out, size_t len, int kind)
 {
-    int kind = -1;
-    uint32_t addr = 0;
-    bool all = n >= 2 && !strcmp(tok[1], "all");
-    if (watches) {
-        if (n < 2)
-            return fail(out, len, "%s", "unwatch needs an address or all.");
-        if (!all && !picocalc_sim_dbg_address(0, tok[1], &addr))
-            return fail(out, len, "\"%s\" is not an address, register or symbol.", tok[1]);
-        kind = PICOCALC_SIM_STOP_WATCH;
-    } else if (!all && (n < 2 || (kind = kind_of(tok[1])) < 0 || kind == PICOCALC_SIM_STOP_WATCH)) {
+    uint32_t addr = 0, extent;
+    bool all = w->n >= 2 && !strcmp(w->tok[1], "all");
+    const char *one = "stop", *many = "stops";
+    if (kind == PICOCALC_SIM_STOP_WATCH) {
+        if (w->n < 2)
+            return fail(out, len, "%s", "unwatch needs a variable, an address or all.");
+        if (!all && !watch_target(w->tok[1], &addr, &extent, out, len))
+            return false;
+        one = "watch";
+        many = "watches";
+    } else if (kind == PICOCALC_SIM_STOP_CODE) {
+        if (w->n < 2)
+            return fail(out, len, "%s", "clear needs an address, a function or all.");
+        if (!all && !address(w->tok[1], &addr, out, len))
+            return false;
+        addr &= ~1u;
+        one = "breakpoint";
+        many = "breakpoints";
+    } else if (!all && (w->n < 2 || (kind = event_kind(w->tok[1])) < 0)) {
         return fail(out, len, "%s", "off needs sd-write, sd-read, net-connect, fault or all.");
     }
+    bool by_addr = !all && (kind == PICOCALC_SIM_STOP_WATCH || kind == PICOCALC_SIM_STOP_CODE);
     int gone = 0;
     for (int i = 0; i < nstops;) {
         const stop_t *s = &stops[i];
-        if (s->client == client && (kind < 0 || s->kind == kind) && (!watches || all || s->addr == addr)) {
+        if (s->client == client && (kind < 0 || s->kind == kind) && (!by_addr || s->addr == addr)) {
             remove_at(i);
             gone++;
         } else {
@@ -570,14 +985,14 @@ static bool cmd_off(int client, char **tok, int n, char *out, size_t len, bool w
         }
     }
     changed();
-    snprintf(out, len, "Removed %d stop%s.", gone, gone == 1 ? "" : "s");
+    snprintf(out, len, "Removed %d %s.", gone, gone == 1 ? one : many);
     return true;
 }
 
-static bool cmd_remove(int client, char **tok, int n, char *out, size_t len)
+static bool cmd_remove(int client, const words_t *w, char *out, size_t len)
 {
     uint32_t id;
-    if (n < 2 || !number(tok[1], &id))
+    if (w->n < 2 || !number(w->tok[1], &id))
         return fail(out, len, "%s", "remove needs a stop's number.");
     for (int i = 0; i < nstops; i++)
         if (stops[i].client == client && stops[i].id == (int)id) {
@@ -586,7 +1001,45 @@ static bool cmd_remove(int client, char **tok, int n, char *out, size_t len)
             changed();
             return true;
         }
-    return fail(out, len, "There is no stop %s.", tok[1]);
+    return fail(out, len, "There is no stop %s.", w->tok[1]);
+}
+
+static bool cmd_enable(int client, const words_t *w, char *out, size_t len, bool on)
+{
+    uint32_t id = 0;
+    bool all = w->n >= 2 && !strcmp(w->tok[1], "all");
+    if (!all && (w->n < 2 || !number(w->tok[1], &id)))
+        return fail(out, len, "%s", on ? "enable needs a stop's number or all." : "disable needs a stop's number or all.");
+    int found = 0, done = 0;
+    bool ok = true;
+    for (int i = 0; i < nstops && ok; i++) {
+        stop_t *s = &stops[i];
+        if (s->client != client || (!all && s->id != (int)id))
+            continue;
+        found++;
+        if (s->enabled == on)
+            continue;
+        if (on && s->kind == PICOCALC_SIM_STOP_CODE && !debug_breakpoint(DEBUG_STOPS, s->addr, true)) {
+            ok = fail(out, len, "%s", NO_ROOM);
+            break;
+        }
+        s->enabled = on;
+        done++;
+        if (!all)
+            said(out, len, s, on ? "Enabled" : "Disabled");
+    }
+    changed();
+    if (!ok)
+        return false;
+    if (!all && !found)
+        return fail(out, len, "There is no stop %s.", w->tok[1]);
+    if (all)
+        snprintf(out, len, "%s %d stop%s.", on ? "Enabled" : "Disabled", done, done == 1 ? "" : "s");
+    else if (!done)
+        for (int i = 0; i < nstops; i++)
+            if (stops[i].client == client && stops[i].id == (int)id)
+                said(out, len, &stops[i], on ? "Already enabled" : "Already disabled");
+    return true;
 }
 
 static void list(int client, char *out, size_t len)
@@ -594,16 +1047,16 @@ static void list(int client, char *out, size_t len)
     size_t at = 0;
     out[0] = 0;
     for (int i = 0; i < nstops && at + 1 < len; i++) {
-        if (stops[i].client != client)
+        if (stops[i].client != client || stops[i].spent)
             continue;
-        char text[256];
+        char text[400];
         sentence(&stops[i], text, sizeof(text));
         uint32_t hits = stops[i].hits;
-        int w = snprintf(out + at, len - at, "%d: %s, %u hit%s\n", stops[i].id, text, (unsigned)hits,
+        int n = snprintf(out + at, len - at, "%d: %s, %u hit%s\n", stops[i].id, text, (unsigned)hits,
                          hits == 1 ? "" : "s");
-        if (w < 0)
+        if (n < 0)
             break;
-        at += (size_t)w;
+        at += (size_t)n;
     }
     if (!at)
         snprintf(out, len, "No stops are set.\n");
@@ -615,11 +1068,11 @@ static uint64_t first_hit(void)
     return hits_cleared + 1 > oldest ? hits_cleared + 1 : oldest;
 }
 
-static bool cmd_events(char **tok, int n, char *out, size_t len)
+static bool cmd_events(const words_t *w, char *out, size_t len)
 {
     FILE *f = NULL;
-    if (n >= 2 && !(f = fopen(tok[1], "w")))
-        return fail(out, len, "Cannot write %s.", tok[1]);
+    if (w->n >= 2 && !(f = fopen(w->tok[1], "w")))
+        return fail(out, len, "Cannot write %s.", w->tok[1]);
     size_t at = 0;
     out[0] = 0;
     uint64_t count = 0;
@@ -637,7 +1090,7 @@ static bool cmd_events(char **tok, int n, char *out, size_t len)
     }
     if (f) {
         fclose(f);
-        snprintf(out, len, "Wrote %llu event%s to %s.", (unsigned long long)count, count == 1 ? "" : "s", tok[1]);
+        snprintf(out, len, "Wrote %llu event%s to %s.", (unsigned long long)count, count == 1 ? "" : "s", w->tok[1]);
     } else if (!count) {
         snprintf(out, len, "No stop has fired.\n");
     }
@@ -646,39 +1099,36 @@ static bool cmd_events(char **tok, int n, char *out, size_t len)
 
 bool debug_stop_command(int client, const char *line, char *out, size_t outlen)
 {
-    char buf[256];
-    char *tok[16];
-    int n = 0;
-    snprintf(buf, sizeof(buf), "%s", line);
-    for (char *p = buf; *p && n < 16;) {
-        while (isspace((unsigned char)*p))
-            *p++ = 0;
-        if (!*p)
-            break;
-        tok[n++] = p;
-        while (*p && !isspace((unsigned char)*p))
-            p++;
-    }
-    if (!n)
-        return fail(out, outlen, "%s", "No command was given.");
+    // Large for the stack, and only used with the lock held.
+    static words_t w;
     picocalc_sim_machine_lock();
+    split(&w, line);
+    const char *c = w.n ? w.tok[0] : "";
     bool ok;
-    if (!strcmp(tok[0], "watch"))
-        ok = cmd_watch(client, tok, n, out, outlen);
-    else if (!strcmp(tok[0], "unwatch"))
-        ok = cmd_off(client, tok, n, out, outlen, true);
-    else if (!strcmp(tok[0], "on"))
-        ok = cmd_on(client, tok, n, out, outlen);
-    else if (!strcmp(tok[0], "off"))
-        ok = cmd_off(client, tok, n, out, outlen, false);
-    else if (!strcmp(tok[0], "remove"))
-        ok = cmd_remove(client, tok, n, out, outlen);
-    else if (!strcmp(tok[0], "stops"))
+    if (!w.n)
+        ok = fail(out, outlen, "%s", "No command was given.");
+    else if (!strcmp(c, "break"))
+        ok = cmd_break(client, &w, out, outlen);
+    else if (!strcmp(c, "clear"))
+        ok = cmd_off(client, &w, out, outlen, PICOCALC_SIM_STOP_CODE);
+    else if (!strcmp(c, "watch"))
+        ok = cmd_watch(client, &w, out, outlen);
+    else if (!strcmp(c, "unwatch"))
+        ok = cmd_off(client, &w, out, outlen, PICOCALC_SIM_STOP_WATCH);
+    else if (!strcmp(c, "on"))
+        ok = cmd_on(client, &w, out, outlen);
+    else if (!strcmp(c, "off"))
+        ok = cmd_off(client, &w, out, outlen, -1);
+    else if (!strcmp(c, "remove"))
+        ok = cmd_remove(client, &w, out, outlen);
+    else if (!strcmp(c, "enable") || !strcmp(c, "disable"))
+        ok = cmd_enable(client, &w, out, outlen, c[0] == 'e');
+    else if (!strcmp(c, "stops"))
         ok = (list(client, out, outlen), true);
-    else if (!strcmp(tok[0], "events"))
-        ok = cmd_events(tok, n, out, outlen);
+    else if (!strcmp(c, "events"))
+        ok = cmd_events(&w, out, outlen);
     else
-        ok = fail(out, outlen, "There is no stop command \"%s\".", tok[0]);
+        ok = fail(out, outlen, "There is no stop command \"%s\".", c);
     picocalc_sim_machine_unlock();
     return ok;
 }
@@ -691,9 +1141,9 @@ bool debug_gdb_watch(bool set, uint32_t addr, uint32_t len, int access)
     bool ok = false;
     if (set) {
         stop_t s = {.kind = PICOCALC_SIM_STOP_WATCH, .client = DEBUG_GDB, .access = (unsigned)access, .addr = addr,
-                    .len = len};
+                    .len = len, .enabled = true, .core = -1};
         snprintf(s.expr, sizeof(s.expr), "%08x", (unsigned)addr);
-        char out[64];
+        char out[128];
         ok = add(&s, out, sizeof(out));
     } else {
         for (int i = 0; i < nstops && !ok; i++) {
@@ -748,28 +1198,9 @@ void debug_stop_reason_clear(void)
 int picocalc_sim_dbg_stops(picocalc_sim_dbg_stop_t *out, int max)
 {
     picocalc_sim_machine_lock();
-    uint32_t bps[DEBUG_MAX_BREAKPOINTS];
-    int nbp = debug_breakpoints(DEBUG_WINDOW, bps, DEBUG_MAX_BREAKPOINTS), n = 0;
-    for (int i = 0; i < nbp && i < DEBUG_MAX_BREAKPOINTS; i++, n++) {
-        if (n >= max)
-            continue;
-        picocalc_sim_dbg_stop_t *d = &out[n];
-        memset(d, 0, sizeof(*d));
-        d->kind = PICOCALC_SIM_STOP_CODE;
-        d->addr = bps[i];
-        d->hits = debug_breakpoint_hits(bps[i]);
-        uint32_t off;
-        const char *name = elf_symbol_at(debug_symbols(), bps[i], &off);
-        if (name && off)
-            snprintf(d->what, sizeof(d->what), "%.80s+0x%x (%08x)", name, (unsigned)off, (unsigned)bps[i]);
-        else if (name)
-            snprintf(d->what, sizeof(d->what), "%.80s (%08x)", name, (unsigned)bps[i]);
-        else
-            snprintf(d->what, sizeof(d->what), "%08x", (unsigned)bps[i]);
-        snprintf(d->when, sizeof(d->when), "executed");
-    }
+    int n = 0;
     for (int i = 0; i < nstops; i++)
-        if (stops[i].client == DEBUG_WINDOW) {
+        if (stops[i].client == DEBUG_WINDOW && !stops[i].spent) {
             if (n < max)
                 describe(&stops[i], &out[n]);
             n++;
@@ -780,11 +1211,37 @@ int picocalc_sim_dbg_stops(picocalc_sim_dbg_stop_t *out, int max)
 
 bool picocalc_sim_dbg_remove_stop(const picocalc_sim_dbg_stop_t *s)
 {
-    if (s->kind == PICOCALC_SIM_STOP_CODE)
-        return picocalc_sim_dbg_breakpoint(s->addr, false);
-    char cmd[32], out[200];
+    char cmd[32], out[512];
     snprintf(cmd, sizeof(cmd), "remove %d", s->id);
     return debug_stop_command(DEBUG_WINDOW, cmd, out, sizeof(out));
+}
+
+bool picocalc_sim_dbg_enable_stop(int id, bool on, char *out, size_t len)
+{
+    char cmd[32];
+    snprintf(cmd, sizeof(cmd), "%s %d", on ? "enable" : "disable", id);
+    return debug_stop_command(DEBUG_WINDOW, cmd, out, len);
+}
+
+bool picocalc_sim_dbg_breakpoint(uint32_t addr, bool set)
+{
+    char cmd[32], out[512];
+    snprintf(cmd, sizeof(cmd), "%s %08x", set ? "break" : "clear", (unsigned)(addr & ~1u));
+    return debug_stop_command(DEBUG_WINDOW, cmd, out, sizeof(out));
+}
+
+int picocalc_sim_dbg_breakpoints(uint32_t *addrs, int max)
+{
+    picocalc_sim_machine_lock();
+    int n = 0;
+    for (int i = 0; i < nstops; i++)
+        if (stops[i].client == DEBUG_WINDOW && stops[i].kind == PICOCALC_SIM_STOP_CODE && !stops[i].spent) {
+            if (n < max)
+                addrs[n] = stops[i].addr;
+            n++;
+        }
+    picocalc_sim_machine_unlock();
+    return n;
 }
 
 bool picocalc_sim_dbg_command(const char *line, char *out, size_t len)

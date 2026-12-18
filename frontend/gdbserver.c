@@ -345,7 +345,7 @@ static void xfer(const char *doc, const char *args)
 
 static void monitor(const char *hex)
 {
-    char cmd[256] = {0};
+    char cmd[512] = {0};
     hex_decode(hex, (uint8_t *)cmd, sizeof(cmd) - 1);
     bool halt = !strcmp(cmd, "reset halt") || !strcmp(cmd, "reset init");
     if (halt || !strcmp(cmd, "reset") || !strcmp(cmd, "reset run")) {
@@ -355,9 +355,10 @@ static void monitor(const char *hex)
             say(halt ? "Reset, and halted at the boot ROM's first instruction.\n" : "Reset, and running.\n");
     } else if (!strcmp(cmd, "halt")) {
         say("Halted.\n");
-    } else if (!strncmp(cmd, "on ", 3) || !strncmp(cmd, "off ", 4) || !strncmp(cmd, "watch ", 6) ||
-               !strncmp(cmd, "unwatch ", 8) || !strncmp(cmd, "remove ", 7) || !strcmp(cmd, "stops") ||
-               !strncmp(cmd, "events", 6)) {
+    } else if (!strncmp(cmd, "break ", 6) || !strncmp(cmd, "clear ", 6) || !strncmp(cmd, "on ", 3) ||
+               !strncmp(cmd, "off ", 4) || !strncmp(cmd, "watch ", 6) || !strncmp(cmd, "unwatch ", 8) ||
+               !strncmp(cmd, "remove ", 7) || !strncmp(cmd, "enable ", 7) || !strncmp(cmd, "disable ", 8) ||
+               !strcmp(cmd, "stops") || !strncmp(cmd, "events", 6)) {
         static char out[3800];
         debug_stop_command(DEBUG_GDB, cmd, out, sizeof(out) - 2);
         size_t n = strlen(out);
@@ -365,10 +366,12 @@ static void monitor(const char *hex)
             strcat(out, "\n");
         say_long(out);
     } else {
-        say("monitor commands: reset, reset run (reset and run), reset halt or reset init (reset and halt "
-            "at the boot ROM's first instruction); on sd-write|sd-read [first [last]] [log], on net-connect "
-            "[host][:port] [log], on fault [log], off <kind>|all, watch <address> [length] [write|read|access] "
-            "[changes|=value] [log], unwatch <address>|all, remove <n>, stops, events [file]\n");
+        say_long("monitor commands: reset, reset run (reset and run), reset halt or reset init (reset and halt "
+            "at the boot ROM's first instruction); break <address> [if <condition>] [log [message]], "
+            "watch <variable or address> [length] [write|read|access] [changes|=value], on sd-write|sd-read "
+            "[first [last]], on net-connect [host][:port], on fault, each with any of log, halt, once, "
+            "disabled, after <hits> and core 0|1; clear <address>|all, unwatch <address>|all, "
+            "off <kind>|all, remove <n>, enable|disable <n>|all, stops, events [file]\n");
     }
     reply("OK");
 }
