@@ -81,6 +81,29 @@ static int find(cardimg_entry_t *e, int n, const char *name)
     return -1;
 }
 
+// Whether the boot sector of the image's first partition, and its backup, hold the label padded to
+// 11 characters, as tools that read the label from there (fsck.fat, older systems) expect.
+static bool boot_sector_label(const char *path, const char *want)
+{
+    unsigned char mbr[512], vbr[512];
+    char padded[12];
+    snprintf(padded, sizeof(padded), "%-11s", want);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return false;
+    bool ok = fread(mbr, 1, 512, f) == 512;
+    long start = (long)mbr[454] | (long)mbr[455] << 8 | (long)mbr[456] << 16 | (long)mbr[457] << 24;
+    long backup = 0;
+    for (int copy = 0; ok && copy < 2; copy++) {
+        ok = fseek(f, (start + (copy ? backup : 0)) * 512, SEEK_SET) == 0 && fread(vbr, 1, 512, f) == 512 &&
+             !memcmp(vbr + 71, padded, 11);
+        backup = vbr[50] | vbr[51] << 8;
+        ok = ok && backup;
+    }
+    fclose(f);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -115,6 +138,7 @@ int main(int argc, char **argv)
     cardimg_counts(&files, &dirs);
     check(files == 4 && dirs == 4, "it holds 4 files in 4 folders", NULL);
     check(mtime_of(at("card.img.tmp")) == -1, "no .tmp file is left beside it", NULL);
+    check(boot_sector_label(at("card.img"), "TESTCARD"), "the boot sector and its backup hold the label", NULL);
 
     ok = cardimg_open(at("card.img"), true, err, sizeof(err));
     check(ok, "the image opens", err);
@@ -190,6 +214,14 @@ int main(int argc, char **argv)
     n = cardimg_list("/", &e, err, sizeof(err));
     check(n == 0, "and is empty", err);
     cardimg_close(NULL, 0);
+
+    err[0] = 0;
+    ok = cardimg_create(at("lower.img"), 64, "my card", err, sizeof(err)) && cardimg_close(err, sizeof(err)) &&
+         cardimg_open(at("lower.img"), false, err, sizeof(err)) && cardimg_info(&info) &&
+         !strcmp(info.label, "MY CARD");
+    cardimg_close(NULL, 0);
+    check(ok && boot_sector_label(at("lower.img"), "MY CARD"),
+          "a label in lower case is kept in upper case in the directory and the boot sector", err);
 
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;

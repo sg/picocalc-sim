@@ -205,6 +205,31 @@ bool cardimg_open(const char *path, bool writable, char *err, size_t errlen)
     return true;
 }
 
+// FatFs keeps the label only in the root directory, while formatting tools also put it in the boot
+// sector and its backup, and fsck.fat reports a card whose labels differ.
+static void label_boot_sector(void)
+{
+    char label[34];
+    if (f_getlabel("", label, NULL) != FR_OK)
+        return;
+    char field[11];
+    memset(field, ' ', sizeof(field));
+    const char *text = label[0] ? label : "NO NAME";
+    memcpy(field, text, strnlen(text, sizeof(field)));
+    BYTE vbr[512];
+    LBA_t backup = 0;
+    for (int copy = 0; copy < 2; copy++) {
+        LBA_t sector = fs.volbase + (copy ? backup : 0);
+        if (disk_read(0, vbr, sector, 1) != RES_OK)
+            return;
+        if (!copy)
+            backup = (LBA_t)(vbr[50] | vbr[51] << 8);
+        memcpy(vbr + 71, field, sizeof(field));
+        if (disk_write(0, vbr, sector, 1) != RES_OK || !backup)
+            return;
+    }
+}
+
 bool cardimg_create(const char *path, unsigned size_mb, const char *label, char *err, size_t errlen)
 {
     cardimg_close(NULL, 0);
@@ -232,6 +257,7 @@ bool cardimg_create(const char *path, unsigned size_mb, const char *label, char 
         return false;
     }
     f_setlabel(label);
+    label_boot_sector();
     return true;
 }
 
