@@ -358,7 +358,7 @@ static void monitor(const char *hex)
     } else if (!strncmp(cmd, "break ", 6) || !strncmp(cmd, "clear ", 6) || !strncmp(cmd, "on ", 3) ||
                !strncmp(cmd, "off ", 4) || !strncmp(cmd, "watch ", 6) || !strncmp(cmd, "unwatch ", 8) ||
                !strncmp(cmd, "remove ", 7) || !strncmp(cmd, "enable ", 7) || !strncmp(cmd, "disable ", 8) ||
-               !strcmp(cmd, "stops") || !strncmp(cmd, "events", 6)) {
+               !strcmp(cmd, "stops") || !strncmp(cmd, "events", 6) || !strncmp(cmd, "symbols", 7)) {
         static char out[3800];
         debug_stop_command(DEBUG_GDB, cmd, out, sizeof(out) - 2);
         size_t n = strlen(out);
@@ -371,7 +371,8 @@ static void monitor(const char *hex)
             "watch <variable or address> [length] [write|read|access] [changes|=value], on sd-write|sd-read "
             "[first [last]], on net-connect [host][:port], on fault, each with any of log, halt, once, "
             "disabled, after <hits> and core 0|1; clear <address>|all, unwatch <address>|all, "
-            "off <kind>|all, remove <n>, enable|disable <n>|all, stops, events [file]\n");
+            "off <kind>|all, remove <n>, enable|disable <n>|all, stops, events [file]; symbols [ELF file] "
+            "for the names these commands use\n");
     }
     reply("OK");
 }

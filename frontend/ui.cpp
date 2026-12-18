@@ -133,7 +133,9 @@ enum pick_kind {
     PICK_FILES_EXTRACT,
     PICK_FILES_NEW,
     PICK_FILES_FILL,
+    PICK_SYMBOLS,
 };
+void debugger_load_symbols(const char *path);
 void files_open(const char *path);
 void files_add(std::vector<std::string> paths);
 void files_extract_to(const char *host_dir);
@@ -474,6 +476,7 @@ void chose(int kind, const char *path)
     case PICK_FILES_EXTRACT: files_extract_to(path); break;
     case PICK_FILES_NEW: files_create(path); break;
     case PICK_FILES_FILL: files_fill(path); break;
+    case PICK_SYMBOLS: debugger_load_symbols(path); break;
     }
 }
 
@@ -519,6 +522,7 @@ const char *pick_title(int kind)
     case PICK_FILES_EXTRACT: return "Folder to copy them to";
     case PICK_FILES_NEW: return "New SD card image";
     case PICK_FILES_FILL: return "Folder whose contents go on the new card";
+    case PICK_SYMBOLS: return "The firmware's ELF file, for its names";
     }
     return "";
 }
@@ -545,6 +549,7 @@ void pick(int kind)
     static const SDL_DialogFileFilter rom[] = {{"RP2040 boot ROM", "elf;bin"}, {"All files", "*"}};
     static const SDL_DialogFileFilter rom2350[] = {{"RP2350 boot ROM", "bin"}, {"All files", "*"}};
     static const SDL_DialogFileFilter flash[] = {{"Flash images", "flash;bin"}, {"All files", "*"}};
+    static const SDL_DialogFileFilter elf[] = {{"ELF files", "elf"}, {"All files", "*"}};
     void *ud = (void *)(intptr_t)kind;
     SDL_Window *parent = dialog_parent(kind);
     switch (kind) {
@@ -570,6 +575,7 @@ void pick(int kind)
     case PICK_FILES_ADD_DIR:
     case PICK_FILES_EXTRACT:
     case PICK_FILES_FILL: SDL_ShowOpenFolderDialog(dialog_done, ud, parent, nullptr, false); break;
+    case PICK_SYMBOLS: SDL_ShowOpenFileDialog(dialog_done, ud, parent, elf, 2, nullptr, false); break;
     }
 }
 
@@ -2503,6 +2509,8 @@ struct debugger_t {
     std::string add_where, add_len, add_value, add_first, add_last, add_if, add_message, add_after;
     // A tab to bring to the front on the next frame, or -1.
     int select_tab = -1;
+    std::string sym_file;
+    size_t sym_functions = 0, sym_variables = 0;
 } dbgw;
 
 enum { TAB_CODE, TAB_MEMORY, TAB_PERIPHERALS, TAB_BREAKPOINTS };
@@ -2518,6 +2526,9 @@ uint32_t debugger_reg(const char *name)
 void debugger_read()
 {
     picocalc_sim_dbg_status(&dbgw.st);
+    char file[4096];
+    dbgw.sym_functions = picocalc_sim_dbg_symbols_file(file, sizeof(file), &dbgw.sym_variables);
+    dbgw.sym_file = file;
     dbgw.read_ns = picocalc_sim_mono_ns();
     dbgw.stale = false;
     if (!dbgw.st.ready)
@@ -2626,6 +2637,16 @@ bool debugger_stop_command(const char *fmt, ...)
     return ok;
 }
 
+void debugger_load_symbols(const char *path)
+{
+    char out[512];
+    if (picocalc_sim_dbg_load_symbols(path, out, sizeof(out)))
+        dbgw.message.clear();
+    else
+        dbgw.message = out;
+    dbgw.stale = true;
+}
+
 // Reads an address the user typed, saying why one could not be used.
 bool debugger_address(const std::string &text, uint32_t *addr)
 {
@@ -2689,6 +2710,17 @@ void debugger_toolbar()
         tip("Takes away this window's breakpoints and stops, lets the machine run, and makes a BKPT raise "
             "a HardFault again");
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Symbols..."))
+        pick(PICK_SYMBOLS);
+    if (dbgw.sym_file.empty())
+        tip("Loads the firmware's ELF file for its function and variable names, as for an app a loader "
+            "flashed from the SD card. An ELF file beside a UF2, with the same name, is read when the UF2 is "
+            "flashed");
+    else
+        tip((std::to_string(dbgw.sym_functions) + " functions and " + std::to_string(dbgw.sym_variables) +
+             " variables from " + dbgw.sym_file + ". Loads another ELF file in its place")
+                .c_str());
 
     if (!st.ready) {
         ImGui::TextUnformatted("No machine is running.");
@@ -2711,6 +2743,8 @@ void debugger_toolbar()
              "window the machine's debugger.");
     if (st.gdb)
         note("A debugger on the GDB server is attached too.");
+    if (st.ready && dbgw.sym_file.empty())
+        note("No function or variable names: Symbols... loads the firmware's ELF file.");
     if (!dbgw.message.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
         ImGui::TextWrapped("%s", dbgw.message.c_str());
@@ -3639,7 +3673,8 @@ tool_window *tool_for(SDL_Window *w)
 SDL_Window *dialog_parent(int kind)
 {
     for (auto &t : tools)
-        if (t.win && ((t.shown == &show_settings && settings_pick(kind)) || (t.shown == &show_files && files_pick(kind))))
+        if (t.win && ((t.shown == &show_settings && settings_pick(kind)) || (t.shown == &show_files && files_pick(kind)) ||
+                      (t.shown == &show_debugger && kind == PICK_SYMBOLS)))
             return t.win;
     return window;
 }

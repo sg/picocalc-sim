@@ -53,6 +53,11 @@ const char *debug_core_state(int core, char *buf, size_t len);
 // none is, and the symbols of the image last written.
 struct chip *debug_chip(void);
 const struct elf_symbols *debug_symbols(void);
+// Takes the names from an ELF file in place of the image's own until another image is written,
+// saying in out how many it read or why it could not. Without the machine's lock held.
+bool debug_load_symbols(const char *path, char *out, size_t len);
+// The ELF file the names came from, or "" for none; returns how many functions it names.
+size_t debug_symbols_file(char *path, size_t len, size_t *variables);
 // The id cpu_debug_read takes for a register named as the Debugger window names it, such as r3,
 // sp, xpsr or s0.
 bool debug_register_id(const char *name, int *id);
@@ -73,6 +78,7 @@ bool debug_register_id(const char *name, int *id);
 //   off sd-write|sd-read|net-connect|fault|all
 //   remove <id>          enable|disable <id>|all
 //   stops                events [<file>]
+//   symbols [<ELF file>] (loads the names the commands use, as debug_load_symbols does)
 // Addresses, conditions and the values a message shows in braces, as {r2} or {r1:s}, are
 // expressions as emu/expr.h describes. A condition runs on to the next of the words above, and a
 // breakpoint's log takes the rest of the line as its message. Returns false with the reason in out;

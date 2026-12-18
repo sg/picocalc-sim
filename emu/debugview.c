@@ -241,6 +241,16 @@ bool picocalc_sim_dbg_write_register(int core, int id, uint32_t value)
 // ---------------------------------------------------------------------------------------------
 // Code and memory
 
+bool picocalc_sim_dbg_load_symbols(const char *path, char *out, size_t len)
+{
+    return debug_load_symbols(path, out, len);
+}
+
+size_t picocalc_sim_dbg_symbols_file(char *path, size_t len, size_t *variables)
+{
+    return debug_symbols_file(path, len, variables);
+}
+
 const char *picocalc_sim_dbg_symbol(uint32_t addr, char *buf, size_t len)
 {
     picocalc_sim_machine_lock();

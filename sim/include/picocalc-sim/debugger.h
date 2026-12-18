@@ -86,6 +86,11 @@ bool picocalc_sim_dbg_address(int core, const char *expr, uint32_t *addr);
 bool picocalc_sim_dbg_assign(int core, const char *place, const char *value, char *err, size_t errlen);
 // "name+0x12" for an address in a function or variable, otherwise "".
 const char *picocalc_sim_dbg_symbol(uint32_t addr, char *buf, size_t len);
+// Takes the names from an ELF file, as for an app a loader flashed from the SD card, until another
+// image is written; out says how many it read, or why it could not.
+bool picocalc_sim_dbg_load_symbols(const char *path, char *out, size_t len);
+// The ELF file the names come from, or "" for none; returns how many functions it names.
+size_t picocalc_sim_dbg_symbols_file(char *path, size_t len, size_t *variables);
 
 typedef struct {
     // 0 for a heading, then deeper for what is under it.

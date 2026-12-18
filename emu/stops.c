@@ -1097,8 +1097,34 @@ static bool cmd_events(const words_t *w, char *out, size_t len)
     return true;
 }
 
+static bool cmd_symbols(const char *arg, char *out, size_t len)
+{
+    char path[4096];
+    arg += strspn(arg, " \t");
+    size_t n = strlen(arg);
+    while (n && isspace((unsigned char)arg[n - 1]))
+        n--;
+    if (n >= 2 && (arg[0] == '"' || arg[0] == '\'') && arg[n - 1] == arg[0]) {
+        arg++;
+        n -= 2;
+    }
+    snprintf(path, sizeof(path), "%.*s", (int)n, arg);
+    if (path[0])
+        return debug_load_symbols(path, out, len);
+    size_t variables, functions = debug_symbols_file(path, sizeof(path), &variables);
+    if (!path[0])
+        snprintf(out, len, "No symbols: names come from the firmware's ELF file, which symbols FILE loads.");
+    else
+        snprintf(out, len, "%zu functions and %zu variables from %s.", functions, variables, path);
+    return true;
+}
+
 bool debug_stop_command(int client, const char *line, char *out, size_t outlen)
 {
+    // Reading an ELF file is done without the machine's lock.
+    const char *p = line + strspn(line, " \t");
+    if (!strncmp(p, "symbols", 7) && (!p[7] || isspace((unsigned char)p[7])))
+        return cmd_symbols(p + 7, out, outlen);
     // Large for the stack, and only used with the lock held.
     static words_t w;
     picocalc_sim_machine_lock();

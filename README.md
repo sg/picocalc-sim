@@ -29,7 +29,10 @@ An ELF file from a build works in place of its UF2 (`./picocalc-sim build/picoca
 loadable segments are written as picotool writes them, into the partition the UF2 would go to, or
 into RAM for a `no_flash` build. Its function names then appear in picocalc-sim's messages about
 faults and lockups, such as `core 0 locked up: undefined instruction at pc=100001e2
-(stop_here+0x2)`, until another image is written.
+(stop_here+0x2)`, and in the [Debugger](#debugger), until another image is written. A UF2 takes its
+names from the ELF file the build writes beside it (`app.elf` for `app.uf2`), provided that file
+holds the same image, and `--symbols FILE` gives them for an app that uf2loader installs from the SD
+card.
 
 In the window, Machine › Flash NAME again (Ctrl+F12) writes the UF2 given on the command line, or
 the last one flashed from the menu or dropped on the window, again from its file, as after
@@ -404,7 +407,9 @@ up. Opening it only watches: the machine runs on, the window reads it ten times 
 raises a HardFault as it does with nothing attached. Halt (F5), Step (F11), Step over (F10) or
 setting a breakpoint or a stop makes the window the machine's debugger, as GDB is once it connects,
 so a BKPT halts the machine instead. Detach, or closing the window, clears the window's breakpoints
-and stops and lets the machine run.
+and stops and lets the machine run. Symbols loads the firmware's ELF file for its function and
+variable names, as for an app that uf2loader installed from the SD card; they stay until another
+image is written, through restarts that write the same one again.
 
 - **Code**: the instructions around the selected core's pc, with function names when an ELF file
   was loaded, the function each branch goes to and the value each literal load reads. Clicking left
@@ -471,7 +476,8 @@ except where an address is asked for (the boxes above Code and Memory, `break`, 
 `unwatch`, `debug write` and `debug dump`), where a bare number is hex as the window shows addresses: there
 `20000818`, `&counter`, `main+0x10`, `sp` and `*ptr` are all addresses, and `counter` alone is the
 address that counter holds. Comparisons are unsigned, so a test for a negative value is written as
-`r0 >= 0x80000000`. Names other than registers need the firmware's symbols from its ELF file.
+`r0 >= 0x80000000`. Names other than registers need the firmware's symbols from its ELF file,
+which `symbols FILE` loads.
 
 A stop that is set to log adds a line to Events and lets the firmware run on. A stop on anything
 other than a core's own access (a DMA channel's access, the SD card, the network or a lockup)
@@ -506,14 +512,15 @@ and network, `core 0` or `core 1`; and
 clear ADDRESS|all        unwatch VARIABLE|ADDRESS|all
 off sd-write|sd-read|net-connect|fault|all
 remove N                 enable N|all           disable N|all
-stops                    events [FILE]
+stops                    events [FILE]          symbols [FILE]
 ```
 
 A condition runs on to the next of those words, and a breakpoint's `log` takes the rest of the line
 as its message, as in `break f_write if r2 > 512 core 0 log wrote {r2} bytes`. `after 10` lets ten
 hits go by, each still counted, before the stop acts. `stops` lists the stops, numbered for
 `remove`, `enable` and `disable`, with their hits; `events` lists the events, or writes them to
-FILE.
+FILE. `symbols FILE` loads an ELF file's names as the window's Symbols does, and `symbols` alone
+says where the names come from.
 
 The window and GDB can be attached together. Either one halts and runs both cores, each keeps its
 own breakpoints, and the machine runs again only when the last of them detaches.
@@ -680,6 +687,7 @@ comments. Headless runs ignore it, so scripts and CI see only their own options.
 | `--usbip [ADDR:]PORT` | `--usb`, with the device exported over USB/IP for `usbip attach -r HOST -b 1-1` |
 | `--uart0-tcp [ADDR:]PORT` / `--uart1-tcp [ADDR:]PORT` | a TCP server on the UART's far end for a terminal program (see [UART](#uart)) |
 | `--gdb [ADDR:]PORT` | a GDB server, as a debug probe on the Pico would give (see [GDB](#gdb)) |
+| `--symbols FILE` | the [Debugger](#debugger)'s names for the firmware from an ELF file, such as an app that uf2loader installs |
 | `--trace` | log faults, unknown ROM calls and bus errors, and dump the cores on exit |
 
 ### Scripts and headless runs
@@ -923,6 +931,9 @@ which must be refused, and then the whole file, which must replace it.
 `tests/elf` starts, prints whether it is in flash or RAM, and locks up inside `stop_here`.
 `ci/elf-test.sh` runs its ELF files, built for flash and for RAM, and checks that each starts, that
 the lockup is reported inside `stop_here`, and that the flash one reaches the same state as its UF2.
+It then checks that the UF2 takes its names from the ELF file beside it but not from another
+build's, and that a UF2 alone takes them from `--symbols` and from a script's `debug symbols`,
+which a restart keeps.
 
 `ci/partition-test.sh` writes a stand-in for uf2loader's first stage, whose partition table is in a
 second block beyond the first 4 KB of flash as uf2loader's is, then writes tests/elf's app over it as

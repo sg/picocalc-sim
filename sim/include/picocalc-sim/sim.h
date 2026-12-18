@@ -40,6 +40,8 @@ typedef struct picocalc_sim_options {
     const char *rp2350_rom_path;
     const char *card_path;
     const char *uf2_path;
+    // An ELF file whose names the debugger uses for the firmware, as for an app a loader flashes.
+    const char *symbols_path;
     const char *script_path;
     const char *screenshot_dir;
     bool fast;

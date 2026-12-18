@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Debugs tests/gdb over picocalc-sim's GDB server as GDB would, and exits nonzero at the first
 thing that goes wrong: halting on attach and on request, a breakpoint, a step, write and read
-watchpoints, a breakpoint with a condition and a fault stop set with monitor, memory and register
-access through each core, stopping at the firmware's BKPT and stepping past it, programming flash,
-and a reset that halts at the boot ROM's reset vector.
+watchpoints, the names monitor uses, a breakpoint with a condition and a fault stop set with
+monitor, memory and register access through each core, stopping at the firmware's BKPT and stepping
+past it, programming flash, and a reset that halts at the boot ROM's reset vector.
 
     ci/gdb-client.py PORT ELF
 """
@@ -171,6 +171,10 @@ def main():
     stop = g.ask("vCont;c")
     check(stop.startswith("T05") and ("rwatch:%x;" % release) in stop, "stopped once release was read: " + stop)
     check(g.ask("z3,%x,4" % release) == "OK", "read watchpoint removed")
+    # The names monitor's commands use come from the ELF file the firmware was started from.
+    g.console = ""
+    check(g.ask("qRcmd," + b"symbols".hex()) == "OK" and "functions and" in g.console and ".elf" in g.console,
+          "monitor symbols: " + g.console.strip())
     # A breakpoint set with monitor decides for itself whether to halt, which GDB sees as a SIGTRAP.
     target = g.read32(counter) + 3
     g.console = ""

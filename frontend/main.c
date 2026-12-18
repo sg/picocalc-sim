@@ -83,6 +83,9 @@ static void usage(const char *argv0)
            "      --gdb [ADDR:]PORT  a GDB server on PORT (127.0.0.1 unless ADDR is given; * for all\n"
            "                         interfaces), as a debug probe on the Pico would be: `target remote\n"
            "                         :PORT` in GDB halts the machine\n"
+           "      --symbols ELF      the debugger's names for the firmware from ELF, such as an app a\n"
+           "                         loader flashes from the SD card (a UF2's own ELF file beside it is\n"
+           "                         read without this)\n"
            "      --trace            log faults, unknown ROM calls and bus errors\n"
            "\n"
            "In the window, the menus change these settings and restart the machine. F11 saves a\n"
@@ -160,6 +163,7 @@ int main(int argc, char **argv)
         OPT_GIF,
         OPT_ROM,
         OPT_RP2350_ROM,
+        OPT_SYMBOLS,
     };
     static const struct option longopts[] = {
         {"board", required_argument, NULL, 'b'},
@@ -192,6 +196,7 @@ int main(int argc, char **argv)
         {"uart1-tcp", required_argument, NULL, OPT_UART1_TCP},
         {"watch", no_argument, NULL, OPT_WATCH},
         {"gdb", required_argument, NULL, OPT_GDB},
+        {"symbols", required_argument, NULL, OPT_SYMBOLS},
         {"battery-life", required_argument, NULL, OPT_BATTERY_LIFE},
         {"screen-only", no_argument, NULL, OPT_SCREEN_ONLY},
         {"always-on-top", no_argument, NULL, OPT_ALWAYS_ON_TOP},
@@ -274,6 +279,7 @@ int main(int argc, char **argv)
             }
             picocalc_sim_opts.gdb = optarg;
             break;
+        case OPT_SYMBOLS: picocalc_sim_opts.symbols_path = optarg; break;
         case OPT_SCREEN_ONLY: picocalc_sim_opts.screen_only = true; break;
         case OPT_ALWAYS_ON_TOP: picocalc_sim_opts.always_on_top = true; break;
         case OPT_BATTERY_LIFE: {

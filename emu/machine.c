@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #include "chip.h"
@@ -322,15 +323,114 @@ static void flash_load(void)
 // ---------------------------------------------------------------------------------------------
 // UF2 download
 
-// The symbols of the image last written into flash or RAM, while it came from an ELF file. They
-// stay across restarts that write nothing, since the flash keeps the image.
+// The symbols of the image last written into flash or RAM, from its ELF file or the ELF file beside
+// its UF2, or of an ELF file loaded by hand. They stay across restarts that write nothing, since the
+// flash keeps the image.
 static elf_symbols_t symbols;
+static char symbols_path[4096], last_image[4096];
+// Symbols loaded by hand are for an image this machine may not have written, such as an app a
+// loader flashed from the SD card, so only writing another image drops them.
+static bool symbols_by_hand;
+
+static int block_order(const void *a, const void *b)
+{
+    uint32_t x = ((const uf2_block_t *)a)->addr, y = ((const uf2_block_t *)b)->addr;
+    return x < y ? -1 : x > y;
+}
+
+// Whether the ELF file's image is in the UF2, so that its names fit the code the UF2 holds.
+static bool image_matches(const char *uf2_path, const char *elf_path)
+{
+    uf2_file_t u, e;
+    char err[256];
+    if (!uf2_load(uf2_path, &u, err, sizeof(err)))
+        return false;
+    if (!elf_load(elf_path, &e, err, sizeof(err))) {
+        uf2_free(&u);
+        return false;
+    }
+    qsort(u.blocks, u.count, sizeof(*u.blocks), block_order);
+    bool same = e.count > 0;
+    for (size_t i = 0; same && i < e.count; i++) {
+        const uf2_block_t *b = bsearch(&e.blocks[i], u.blocks, u.count, sizeof(*u.blocks), block_order);
+        same = b && b->len == e.blocks[i].len && !memcmp(b->data, e.blocks[i].data, b->len);
+    }
+    uf2_free(&u);
+    uf2_free(&e);
+    return same;
+}
+
+// The ELF file a build writes beside a UF2, app.elf for app.uf2, if there is one.
+static bool elf_beside(const char *uf2_path, char *out, size_t len)
+{
+    const char *dot = strrchr(base_name(uf2_path), '.');
+    if (!dot || strcasecmp(dot, ".uf2"))
+        return false;
+    snprintf(out, len, "%.*s.elf", (int)(dot - uf2_path), uf2_path);
+    FILE *f = fopen(out, "rb");
+    if (f)
+        fclose(f);
+    return f != NULL;
+}
 
 static void wrote_image(const char *path)
 {
+    // A restart with a UF2 given writes the same image again.
+    if (symbols_by_hand && !strcmp(path, last_image))
+        return;
+    snprintf(last_image, sizeof(last_image), "%s", path);
+    symbols_by_hand = false;
     elf_symbols_free(&symbols);
-    if (elf_symbols_load(path, &symbols))
-        picocalc_sim_log("%zu function names from %s", symbols.functions, path);
+    symbols_path[0] = 0;
+    char from[4096];
+    if (elf_file(path)) {
+        snprintf(from, sizeof(from), "%s", path);
+    } else if (!elf_beside(path, from, sizeof(from))) {
+        return;
+    } else if (!image_matches(path, from)) {
+        picocalc_sim_log("%s is from another build than %s, so its names were not loaded", base_name(from),
+                         base_name(path));
+        return;
+    }
+    if (elf_symbols_load(from, &symbols)) {
+        snprintf(symbols_path, sizeof(symbols_path), "%s", from);
+        picocalc_sim_log("%zu function names from %s", symbols.functions, from);
+    }
+}
+
+bool debug_load_symbols(const char *path, char *out, size_t len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        snprintf(out, len, "Cannot open %s: %s.", path, strerror(errno));
+        return false;
+    }
+    fclose(f);
+    elf_symbols_t s;
+    if (!elf_symbols_load(path, &s)) {
+        snprintf(out, len, "%s is not an ELF file with function names in it.", path);
+        return false;
+    }
+    picocalc_sim_machine_lock();
+    elf_symbols_free(&symbols);
+    symbols = s;
+    snprintf(symbols_path, sizeof(symbols_path), "%s", path);
+    symbols_by_hand = true;
+    picocalc_sim_machine_unlock();
+    snprintf(out, len, "%zu function names from %s", s.functions, path);
+    picocalc_sim_log("%s", out);
+    return true;
+}
+
+size_t debug_symbols_file(char *path, size_t len, size_t *variables)
+{
+    picocalc_sim_machine_lock();
+    snprintf(path, len, "%s", symbols.count ? symbols_path : "");
+    size_t functions = symbols.count ? symbols.functions : 0;
+    if (variables)
+        *variables = symbols.count - functions;
+    picocalc_sim_machine_unlock();
+    return functions;
 }
 
 static bool program_uf2_locked(const char *path, char *err, size_t errlen)
@@ -848,6 +948,9 @@ static bool start(uf2_file_t *f)
         wrote_image(picocalc_sim_opts.uf2_path);
         chip_reset(&chip, true);
     }
+    if (picocalc_sim_opts.symbols_path && !(symbols_by_hand && !strcmp(symbols_path, picocalc_sim_opts.symbols_path)) &&
+        !debug_load_symbols(picocalc_sim_opts.symbols_path, err, sizeof(err)))
+        picocalc_sim_log("--symbols: %s", err);
     if (pthread_create(&thread, NULL, machine_main, NULL) != 0) {
         picocalc_sim_log("cannot start the emulation thread");
         return false;
@@ -1194,6 +1297,8 @@ void debug_flash_done(void)
         flash_save();
         // The debugger wrote an image of its own, whose names picocalc-sim does not have.
         elf_symbols_free(&symbols);
+        symbols_path[0] = last_image[0] = 0;
+        symbols_by_hand = false;
     }
     picocalc_sim_machine_unlock();
 }
