@@ -58,6 +58,9 @@ const struct elf_symbols *debug_symbols(void);
 bool debug_load_symbols(const char *path, char *out, size_t len);
 // The ELF file the names came from, or "" for none; returns how many functions it names.
 size_t debug_symbols_file(char *path, size_t len, size_t *variables);
+// The firmware being debugged: the ELF file its names came from, or else the UF2 or ELF file last
+// written, or "" for neither.
+void debug_firmware_file(char *path, size_t len);
 // The id cpu_debug_read takes for a register named as the Debugger window names it, such as r3,
 // sp, xpsr or s0.
 bool debug_register_id(const char *name, int *id);
@@ -107,6 +110,9 @@ void debug_breakpoint_hit(cpu_t *c, uint32_t pc);
 // A core has reached the address of one or more code stops: they count and log the hit when their
 // conditions hold, and the result is whether any of them halts.
 bool debug_code_stop(cpu_t *c, uint32_t pc);
+// With the machine's lock held, once the names have changed: works out each stop's addresses again
+// from the command that set it, so that a breakpoint on a function follows it into a new build.
+void debug_stops_resymbol(void);
 // Takes away the stops that were set to act only once and have, between slices.
 void debug_stops_tidy(void);
 // A fault taken, after the exception's entry, or the lockup it led to. exc is the exception taken

@@ -3,7 +3,7 @@
 # the lockup it ends in is reported inside stop_here, and the flash one runs exactly as its UF2 does.
 # The UF2 must then take its names from the ELF file beside it, but not from another build's ELF file
 # there, and a UF2 alone must take them from --symbols or a script's debug symbols, which a restart
-# keeps.
+# keeps; and a breakpoint on a function must move to where new names put it.
 #   ci/elf-test.sh PICOCALC_SIM TESTS_ELF_DIR
 set -u
 picocalc_sim=$1
@@ -96,6 +96,35 @@ if [ "$(in_stop_here)" = 2 ] && grep -q "functions and [0-9]* variables from .*e
 else
     echo "FAIL names from debug symbols: $(in_stop_here) lockups were named, not 2, or debug symbols did not say"
     sed 's/^/    /' "$work/err.log" | tail -n 10
+    fail=1
+fi
+
+# The RAM build's stop_here is elsewhere, so the breakpoint must move when the flash build's names
+# replace its own. A restart halts at the boot ROM while the script's debugger is attached.
+cat >"$work/move.pcs" <<EOF
+debug symbols "$dir/elf-ram-pico2.elf"
+debug break stop_here
+debug stops
+debug symbols "$dir/elf-pico2.elf"
+debug stops
+restart
+debug run
+debug wait 5000
+debug dump $work/move.txt
+quit
+EOF
+timeout 60 "$picocalc_sim" --headless --unthrottled --flash none --no-card --board pico2 \
+    --script "$work/move.pcs" "$work/alone.uf2" >"$work/out.log" 2>"$work/err.log"
+tr -d '\r' <"$work/move.txt" >"$work/move.lf" 2>/dev/null
+ram=$(sed -n 's/.*: break stop_here (\(2[0-9a-f]*\)).*/\1/p' "$work/err.log")
+flash=$(sed -n 's/.*: break stop_here (\(1[0-9a-f]*\)).*/\1/p' "$work/err.log")
+if [ -n "$ram" ] && [ -n "$flash" ] &&
+    grep -q "halted by the debugger at $flash (stop_here)" "$work/move.lf"; then
+    echo "ok   a breakpoint on stop_here moved from $ram to $flash with the names and halted there"
+else
+    echo "FAIL a breakpoint on stop_here did not move with the names ('$ram' to '$flash') or halt there"
+    sed 's/^/    /' "$work/err.log" | tail -n 10
+    sed -n 1,4p "$work/move.lf" 2>/dev/null | sed 's/^/    /'
     fail=1
 fi
 

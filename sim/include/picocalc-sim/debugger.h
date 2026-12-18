@@ -98,6 +98,9 @@ const char *picocalc_sim_dbg_symbol(uint32_t addr, char *buf, size_t len);
 bool picocalc_sim_dbg_load_symbols(const char *path, char *out, size_t len);
 // The ELF file the names come from, or "" for none; returns how many functions it names.
 size_t picocalc_sim_dbg_symbols_file(char *path, size_t len, size_t *variables);
+// The firmware being debugged, which the window keeps a setup for: the ELF file its names came
+// from, or else the UF2 or ELF file last written, or "" for neither.
+void picocalc_sim_dbg_firmware(char *path, size_t len);
 
 typedef struct {
     // 0 for a heading, then deeper for what is under it.
@@ -135,6 +138,8 @@ typedef struct {
     char cond[128];
     char message[128];
     uint32_t hits;
+    // The command that sets it again, as the window saves it.
+    char command[400];
 } picocalc_sim_dbg_stop_t;
 int picocalc_sim_dbg_stops(picocalc_sim_dbg_stop_t *out, int max);
 bool picocalc_sim_dbg_remove_stop(const picocalc_sim_dbg_stop_t *s);

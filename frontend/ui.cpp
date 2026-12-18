@@ -2524,6 +2524,12 @@ struct debugger_t {
     std::vector<watch_t> watches;
     std::string watch_add;
     int edit_watch = -1;
+    // The firmware whose setup debugger.ini keeps the window's breakpoints, stops and watches as, and
+    // the lines last saved there. restore brings the saved setup back, as when the window opens;
+    // skip takes the next lines as saved without writing them, as after a detach clears the stops.
+    std::string setup_firmware, setup_note;
+    std::vector<std::string> setup_saved;
+    bool setup_restore = true, setup_skip = false;
 } dbgw;
 
 enum { TAB_CODE, TAB_MEMORY, TAB_PERIPHERALS, TAB_BREAKPOINTS, TAB_WATCH };
@@ -2531,6 +2537,8 @@ enum { TAB_CODE, TAB_MEMORY, TAB_PERIPHERALS, TAB_BREAKPOINTS, TAB_WATCH };
 const char *const watch_formats[] = {"Decimal and hex", "Hex", "Decimal", "Signed", "Character", "Float", "String"};
 // The format each of those passes to picocalc_sim_dbg_format; a shows decimal with hex after.
 const char watch_format_chars[] = "axudcfs";
+// Each format as debugger.ini names it.
+const char *const watch_format_words[] = {"auto", "hex", "decimal", "signed", "char", "float", "string"};
 
 uint32_t debugger_reg(const char *name)
 {
@@ -2539,6 +2547,8 @@ uint32_t debugger_reg(const char *name)
             return r.value;
     return 0;
 }
+
+void debugger_setup_sync();
 
 void debugger_read()
 {
@@ -2607,6 +2617,7 @@ void debugger_read()
         w.value = v;
         w.text = shown;
     }
+    debugger_setup_sync();
 }
 
 void debugger_add_watch(const std::string &expr)
@@ -2614,6 +2625,96 @@ void debugger_add_watch(const std::string &expr)
     dbgw.watches.push_back({});
     dbgw.watches.back().expr = expr;
     dbgw.stale = true;
+}
+
+std::vector<std::string> debugger_setup_lines()
+{
+    std::vector<std::string> lines;
+    for (auto &st : dbgw.stops)
+        lines.push_back(st.command);
+    for (auto &w : dbgw.watches)
+        lines.push_back(std::string("show ") + watch_format_words[w.fmt] + (w.graph ? "+graph " : " ") + w.expr);
+    return lines;
+}
+
+// Puts the setup saved for the firmware in place of the window's own; false if it has none.
+bool debugger_restore(const std::string &firmware)
+{
+    char **lines;
+    int n = picocalc_sim_setup_get(firmware.c_str(), &lines);
+    if (!n)
+        return false;
+    static picocalc_sim_dbg_stop_t old[128];
+    int nold = std::min(picocalc_sim_dbg_stops(old, 128), 128);
+    for (int i = 0; i < nold; i++)
+        picocalc_sim_dbg_remove_stop(&old[i]);
+    dbgw.watches.clear();
+    dbgw.edit_watch = -1;
+    int stops = 0;
+    std::string failed;
+    for (int i = 0; i < n; i++) {
+        std::string line = lines[i];
+        if (line.rfind("show ", 0) == 0) {
+            size_t sp = line.find(' ', 5);
+            if (sp == std::string::npos)
+                continue;
+            std::string fmt = line.substr(5, sp - 5);
+            bool graph = fmt.size() > 6 && fmt.compare(fmt.size() - 6, 6, "+graph") == 0;
+            if (graph)
+                fmt.resize(fmt.size() - 6);
+            debugger_add_watch(line.substr(sp + 1));
+            dbgw.watches.back().graph = graph;
+            for (int f = 0; f < IM_ARRAYSIZE(watch_format_words); f++)
+                if (fmt == watch_format_words[f])
+                    dbgw.watches.back().fmt = f;
+            continue;
+        }
+        char out[512];
+        if (picocalc_sim_dbg_command(line.c_str(), out, sizeof(out)))
+            stops++;
+        else
+            failed = "\"" + line + "\": " + out;
+    }
+    picocalc_sim_setup_free(lines, n);
+    size_t slash = firmware.find_last_of("/\\");
+    std::string name = slash == std::string::npos ? firmware : firmware.substr(slash + 1);
+    dbgw.setup_note = "Set " + std::to_string(stops) + (stops == 1 ? " breakpoint or stop" : " breakpoints and stops") +
+                      " and " + std::to_string(dbgw.watches.size()) + (dbgw.watches.size() == 1 ? " watch" : " watches") +
+                      " as they were when " + name + " was last debugged.";
+    dbgw.message = failed.empty() ? "" : "Could not set " + failed;
+    dbgw.stale = true;
+    return true;
+}
+
+// Keeps debugger.ini in step with the window, and brings back the setup saved for a firmware when
+// the window opens or the firmware changes. With nothing saved for it, the window keeps its own.
+void debugger_setup_sync()
+{
+    char firmware[4096];
+    picocalc_sim_dbg_firmware(firmware, sizeof(firmware));
+    if (!firmware[0]) {
+        dbgw.setup_firmware.clear();
+        return;
+    }
+    if (dbgw.setup_restore || dbgw.setup_firmware != firmware) {
+        dbgw.setup_skip = debugger_restore(firmware);
+        dbgw.setup_firmware = firmware;
+        dbgw.setup_restore = false;
+        dbgw.setup_saved.clear();
+        return;
+    }
+    std::vector<std::string> lines = debugger_setup_lines();
+    if (dbgw.setup_skip) {
+        dbgw.setup_skip = false;
+        dbgw.setup_saved = lines;
+    } else if (lines != dbgw.setup_saved) {
+        std::vector<const char *> ptrs;
+        for (auto &l : lines)
+            ptrs.push_back(l.c_str());
+        picocalc_sim_setup_put(firmware, ptrs.data(), (int)ptrs.size());
+        dbgw.setup_saved = lines;
+        dbgw.setup_note.clear();
+    }
 }
 
 // Remembers the registers before the machine moves on, so that those it changes stand out after.
@@ -2756,6 +2857,7 @@ void debugger_toolbar()
         ImGui::SameLine();
         if (ImGui::Button("Detach")) {
             picocalc_sim_dbg_detach();
+            dbgw.setup_skip = true;
             dbgw.stale = true;
         }
         tip("Takes away this window's breakpoints and stops, lets the machine run, and makes a BKPT raise "
@@ -2796,6 +2898,8 @@ void debugger_toolbar()
         note("A debugger on the GDB server is attached too.");
     if (st.ready && dbgw.sym_file.empty())
         note("No function or variable names: Symbols... loads the firmware's ELF file.");
+    if (!dbgw.setup_note.empty())
+        note(dbgw.setup_note.c_str());
     if (!dbgw.message.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
         ImGui::TextWrapped("%s", dbgw.message.c_str());
@@ -3697,6 +3801,8 @@ void debugger_closed()
 {
     picocalc_sim_dbg_detach();
     dbgw.before.clear();
+    dbgw.setup_restore = true;
+    dbgw.setup_note.clear();
     dbgw.stale = true;
 }
 

@@ -7,10 +7,10 @@
 # their condition holds, log a message with values in it and run on, let a number of hits go by and
 # go once they have halted, keep to one core, and wait while disabled; expressions follow C's rules
 # on unsigned values, a variable's name reads its value and &name gives its address, print shows
-# values in each format, and mistakes in a condition, message or format are named. Given an
-# ftpserver UF2 for a W board as well, it fails unless SD card reads and writes are logged and an
-# active-mode FTP transfer, for which the firmware connects to the host, halts the machine at the
-# connect.
+# values in each format, mistakes in a condition, message or format are named, and every kind of
+# stop is set again as it was when the names are loaded again. Given an ftpserver UF2 for a W board
+# as well, it fails unless SD card reads and writes are logged and an active-mode FTP transfer, for
+# which the firmware connects to the host, halts the machine at the connect.
 #   ci/stops-test.sh PICOCALC_SIM MKCARD pico2|pico ELF [FTPSERVER.uf2]
 # PICOCALC_SIM_ROM, if set, is the RP2040 boot ROM for the Pico build.
 set -u
@@ -223,6 +223,28 @@ check "print did not name a format it lacks" 'grep -q "\"q\" is not a format: us
 check "a condition with = did not say to compare with ==" 'grep -q "if counter = 5: Compare with ==, not =\.$" "$work/brk.log"'
 check "a hex number without 0x was not named" 'grep -q "\"1f\" is not a number: hex numbers start with 0x\.$" "$work/brk.log"'
 check "an unknown name in a message was not named" 'grep -q "There is no register or symbol \"nosuch\"\.$" "$work/brk.log"'
+
+# Loading the names again sets every stop again from the command that would set it, which must give
+# each one back as it was.
+cat >"$work/again.pcs" <<EOF
+debug break count if counter == 30 core 0 after 2 once disabled log "quoted {counter:x}"
+debug break main+0xe
+debug watch counter changes log
+debug watch &release 2 read =0x5 core 1 after 3
+debug on sd-write 10 20 once
+debug on sd-read 7
+debug on net-connect example.com:80 disabled
+debug on fault core 0 log
+debug stops
+debug symbols $elf
+debug stops
+quit 0
+EOF
+timeout 60 "$picocalc_sim" --headless --flash none --no-card --board "$board" --timeout 30 \
+    ${PICOCALC_SIM_ROM:+--rom "$PICOCALC_SIM_ROM"} --script "$work/again.pcs" "$elf" >"$work/again-out.log" 2>"$work/again.log"
+tr -d '\r' <"$work/again.log" | sed -n 's/^\[picocalc-sim\] \([0-9][0-9]*: .*\)/\1/p' >"$work/again.txt"
+check "setting the stops again from their commands changed them: $(cat "$work/again.txt")" \
+    '[ "$(wc -l <"$work/again.txt")" -eq 16 ] && [ "$(sed -n 1,8p "$work/again.txt")" = "$(sed -n 9,16p "$work/again.txt")" ]'
 
 if [ -n "$ftpserver" ]; then
     mkdir "$work/card"

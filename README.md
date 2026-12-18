@@ -411,6 +411,15 @@ and stops and lets the machine run. Symbols loads the firmware's ELF file for it
 variable names, as for an app that uf2loader installed from the SD card; they stay until another
 image is written, through restarts that write the same one again.
 
+The window keeps its breakpoints, stops and watches for each firmware in `debugger.ini` in the
+[data folder](#settings-file), under the ELF file the names came from, or else the UF2 or ELF file
+last written. Opening the window, or a different firmware's names arriving while it is open, sets
+them as they were when that firmware was last debugged, in place of the window's own; a firmware
+with nothing saved keeps what the window has. Detach and closing the window leave the saved set as
+it was. Whenever the names change, as when a new build is flashed, each breakpoint and data watch
+works out its address again from the name or expression it was set with, so a breakpoint on a
+function follows it to wherever the new build put it.
+
 - **Code**: the instructions around the selected core's pc, with function names when an ELF file
   was loaded, the function each branch goes to and the value each literal load reads. Clicking left
   of an address sets or clears a breakpoint, shown as a dot, a diamond for one that only logs, or a
@@ -663,7 +672,9 @@ or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `gdb`, `watch`, `battery`, `chargi
 or `off`. An option given on the command line wins for that run and is not written to the file
 unless it is then changed in the window; the board is the exception, as the one last run is always
 kept. picocalc-sim rewrites the file as settings change, keeping keys it does not know but not
-comments. Headless runs ignore it, so scripts and CI see only their own options.
+comments. Headless runs ignore it, so scripts and CI see only their own options. The
+[Debugger](#debugger) keeps each firmware's breakpoints, stops and watches beside it in
+`debugger.ini`, as the commands that set them.
 
 ### Options
 
@@ -942,8 +953,8 @@ which must be refused, and then the whole file, which must replace it.
 `ci/elf-test.sh` runs its ELF files, built for flash and for RAM, and checks that each starts, that
 the lockup is reported inside `stop_here`, and that the flash one reaches the same state as its UF2.
 It then checks that the UF2 takes its names from the ELF file beside it but not from another
-build's, and that a UF2 alone takes them from `--symbols` and from a script's `debug symbols`,
-which a restart keeps.
+build's, that a UF2 alone takes them from `--symbols` and from a script's `debug symbols`, which a
+restart keeps, and that a breakpoint on `stop_here` moves to where new names put it.
 
 `ci/partition-test.sh` writes a stand-in for uf2loader's first stage, whose partition table is in a
 second block beyond the first 4 KB of flash as uf2loader's is, then writes tests/elf's app over it as
@@ -954,15 +965,16 @@ left as it was, and that the app boots from the partition on Raspberry Pi's ROM 
 `ci/gdb-test.sh` runs it on the Pico 2 and the Pico with the GDB server on, and `ci/gdb-client.py`
 debugs it over the protocol as GDB would: halting on attach and on request, a breakpoint and a step,
 memory and registers through each core, the BKPT, programming flash, a reset that halts in the boot
-ROM, and the names and a breakpoint with a condition that `monitor` takes. `ci/debugger-test.sh` runs it under a
-script's `debug` commands instead, as the Debugger window would: watching, halting, a breakpoint and
-a step, breakpoints that translated code must stop at (inside a block, at a return address and at an
-interrupt handler), the BKPT halting and, once detached, raising a HardFault, and memory reads that
-leave a UART's FIFO and the SIO's FIFO as they were. `ci/stops-test.sh` checks the [stop
-commands](#breakpoints-and-stops) on the same program: data watches by variable and by address, a
-fault stop, breakpoints with a condition, a logged message, `after`, `once`, `core` and `disabled`,
-expressions, `print` in each format, and the errors for mistyped ones. Given an FTP server UF2 for a
-WiFi board as well, it checks SD card stops and a network connect stop.
+ROM, and the names and a breakpoint with a condition that `monitor` takes. `ci/debugger-test.sh`
+runs it under a script's `debug` commands instead, as the Debugger window would: watching, halting,
+a breakpoint and a step, breakpoints that translated code must stop at (inside a block, at a return
+address and at an interrupt handler), the BKPT halting and, once detached, raising a HardFault, and
+memory reads that leave a UART's FIFO and the SIO's FIFO as they were. `ci/stops-test.sh` checks the
+[stop commands](#breakpoints-and-stops) on the same program: data watches by variable and by
+address, a fault stop, breakpoints with a condition, a logged message, `after`, `once`, `core` and
+`disabled`, expressions, `print` in each format, the errors for mistyped ones, and every kind of
+stop set again as it was when the names are loaded again. Given an FTP server UF2 for a WiFi board
+as well, it checks SD card stops and a network connect stop.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

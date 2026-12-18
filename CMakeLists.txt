@@ -104,6 +104,7 @@ add_library(picocalc_sim_objs OBJECT
     frontend/sdl.c
     frontend/serial.c
     frontend/settings.c
+    frontend/setups.c
     frontend/terminal.c
     frontend/uarttcp.c
     frontend/gdbserver.c)

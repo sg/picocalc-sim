@@ -68,6 +68,14 @@ void picocalc_sim_settings_set(const char *key, const char *value);
 void picocalc_sim_settings_set_list(const char *key, const char *const *values, int n);
 bool picocalc_sim_settings_save(void);
 
+// The Debugger window's setup for each firmware, kept in debugger.ini in the data directory: the
+// commands that set its breakpoints and stops, and its Watch list. Returns how many lines the
+// firmware's setup has, in *lines until picocalc_sim_setup_free.
+int picocalc_sim_setup_get(const char *firmware, char ***lines);
+void picocalc_sim_setup_free(char **lines, int n);
+// Replaces the firmware's setup, putting it first in the file; no lines removes it.
+bool picocalc_sim_setup_put(const char *firmware, const char *const *lines, int n);
+
 #ifdef __cplusplus
 }
 #endif

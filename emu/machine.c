@@ -386,16 +386,17 @@ static void wrote_image(const char *path)
     if (elf_file(path)) {
         snprintf(from, sizeof(from), "%s", path);
     } else if (!elf_beside(path, from, sizeof(from))) {
-        return;
+        from[0] = 0;
     } else if (!image_matches(path, from)) {
         picocalc_sim_log("%s is from another build than %s, so its names were not loaded", base_name(from),
                          base_name(path));
-        return;
+        from[0] = 0;
     }
-    if (elf_symbols_load(from, &symbols)) {
+    if (from[0] && elf_symbols_load(from, &symbols)) {
         snprintf(symbols_path, sizeof(symbols_path), "%s", from);
         picocalc_sim_log("%zu function names from %s", symbols.functions, from);
     }
+    debug_stops_resymbol();
 }
 
 bool debug_load_symbols(const char *path, char *out, size_t len)
@@ -416,10 +417,18 @@ bool debug_load_symbols(const char *path, char *out, size_t len)
     symbols = s;
     snprintf(symbols_path, sizeof(symbols_path), "%s", path);
     symbols_by_hand = true;
+    debug_stops_resymbol();
     picocalc_sim_machine_unlock();
     snprintf(out, len, "%zu function names from %s", s.functions, path);
     picocalc_sim_log("%s", out);
     return true;
+}
+
+void debug_firmware_file(char *path, size_t len)
+{
+    picocalc_sim_machine_lock();
+    snprintf(path, len, "%s", symbols.count ? symbols_path : last_image);
+    picocalc_sim_machine_unlock();
 }
 
 size_t debug_symbols_file(char *path, size_t len, size_t *variables)
@@ -1299,6 +1308,7 @@ void debug_flash_done(void)
         elf_symbols_free(&symbols);
         symbols_path[0] = last_image[0] = 0;
         symbols_by_hand = false;
+        debug_stops_resymbol();
     }
     picocalc_sim_machine_unlock();
 }

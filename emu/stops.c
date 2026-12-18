@@ -32,8 +32,10 @@ typedef struct {
     int core;
     uint32_t after;
     // A watch's range and the value it waits for; an SD stop's first and last block; a code
-    // breakpoint's address.
+    // breakpoint's address. len_given is a watch's length given in the command rather than taken
+    // from what it watches.
     uint32_t addr, len, value;
+    bool len_given;
     // A network stop's host, as a dotted address or a name, and port; empty and 0 for any.
     char host[64];
     uint16_t port;
@@ -481,6 +483,8 @@ void debug_stops_tidy(void)
     changed();
 }
 
+static void command_of(const stop_t *s, char *out, size_t len);
+
 static void describe(const stop_t *s, picocalc_sim_dbg_stop_t *d)
 {
     memset(d, 0, sizeof(*d));
@@ -493,6 +497,7 @@ static void describe(const stop_t *s, picocalc_sim_dbg_stop_t *d)
     d->hits = s->hits;
     snprintf(d->cond, sizeof(d->cond), "%s", s->if_text);
     snprintf(d->message, sizeof(d->message), "%s", s->message);
+    command_of(s, d->command, sizeof(d->command));
     switch (s->kind) {
     case PICOCALC_SIM_STOP_CODE: {
         uint32_t off;
@@ -582,6 +587,61 @@ static int event_kind(const char *word)
         if (!strcmp(word, kind_word(k)))
             return k;
     return -1;
+}
+
+// The command that sets the stop again, with names looked up afresh.
+static void command_of(const stop_t *s, char *out, size_t len)
+{
+    int at;
+    switch (s->kind) {
+    case PICOCALC_SIM_STOP_CODE:
+        at = snprintf(out, len, "break %s%s%s", s->expr, s->has_if ? " if " : "", s->if_text);
+        break;
+    case PICOCALC_SIM_STOP_WATCH: {
+        static const char *const access[] = {"", "write", "read", "access"};
+        char size[16] = "", cond[24] = "";
+        if (s->len_given)
+            snprintf(size, sizeof(size), " %u", (unsigned)s->len);
+        if (s->cond == IF_CHANGES)
+            snprintf(cond, sizeof(cond), " changes");
+        else if (s->cond == IF_EQUALS)
+            snprintf(cond, sizeof(cond), " =0x%x", (unsigned)s->value);
+        at = snprintf(out, len, "watch %s%s %s%s", s->expr, size, access[s->access & 3], cond);
+        break;
+    }
+    case PICOCALC_SIM_STOP_SD_WRITE:
+    case PICOCALC_SIM_STOP_SD_READ:
+        if (s->addr == 0 && s->len == UINT32_MAX)
+            at = snprintf(out, len, "on %s", kind_word(s->kind));
+        else if (s->len == UINT32_MAX)
+            at = snprintf(out, len, "on %s %u", kind_word(s->kind), (unsigned)s->addr);
+        else
+            at = snprintf(out, len, "on %s %u %u", kind_word(s->kind), (unsigned)s->addr, (unsigned)s->len);
+        break;
+    case PICOCALC_SIM_STOP_NET_CONNECT: {
+        char port[8] = "";
+        if (s->port)
+            snprintf(port, sizeof(port), ":%u", (unsigned)s->port);
+        at = snprintf(out, len, "on net-connect%s%s%s", s->host[0] || s->port ? " " : "", s->host, port);
+        break;
+    }
+    default:
+        at = snprintf(out, len, "on fault");
+        break;
+    }
+    if (at < 0 || (size_t)at >= len)
+        return;
+    if (s->core >= 0)
+        at += snprintf(out + at, len - (size_t)at, " core %d", s->core);
+    if (s->after && (size_t)at < len)
+        at += snprintf(out + at, len - (size_t)at, " after %u", (unsigned)s->after);
+    if (s->once && (size_t)at < len)
+        at += snprintf(out + at, len - (size_t)at, " once");
+    if (!s->enabled && (size_t)at < len)
+        at += snprintf(out + at, len - (size_t)at, " disabled");
+    // A message runs to the end of the line, and its quotes keep any it starts and ends with.
+    if (s->log && (size_t)at < len)
+        snprintf(out + at, len - (size_t)at, s->message[0] ? " log \"%s\"" : " log", s->message);
 }
 
 // A stop as the text commands show it. A watch's "when" carries its hit options already.
@@ -812,7 +872,7 @@ static bool cmd_print(const words_t *w, char *out, size_t len)
     return true;
 }
 
-static bool cmd_break(int client, const words_t *w, char *out, size_t len)
+static bool parse_break(int client, const words_t *w, stop_t *sp, char *out, size_t len)
 {
     if (w->n < 2)
         return fail(out, len, "%s", "break needs an address or a function.");
@@ -850,13 +910,11 @@ static bool cmd_break(int client, const words_t *w, char *out, size_t len)
                 return fail(out, len, "break does not know \"%s\".", w->tok[i]);
         }
     }
-    if (!add(&s, out, len))
-        return false;
-    said(out, len, &stops[nstops - 1], "Added");
+    *sp = s;
     return true;
 }
 
-static bool cmd_watch(int client, const words_t *w, char *out, size_t len)
+static bool parse_watch(int client, const words_t *w, stop_t *sp, char *out, size_t len)
 {
     if (w->n < 2)
         return fail(out, len, "%s", "watch needs a variable or an address.");
@@ -883,7 +941,7 @@ static bool cmd_watch(int client, const words_t *w, char *out, size_t len)
         else if (r)
             continue;
         else if (number(t, &given) && given >= 1 && given <= 0x10000)
-            s.len = given;
+            s.len = given, s.len_given = true;
         else
             return fail(out, len, "watch does not know \"%s\".", t);
     }
@@ -894,13 +952,11 @@ static bool cmd_watch(int client, const words_t *w, char *out, size_t len)
     if (s.cond == IF_CHANGES && !(s.access & ACC_WRITE))
         return fail(out, len, "%s", "Only a write can change a value: watch writes or accesses.");
     snprintf(s.expr, sizeof(s.expr), "%s", w->tok[1]);
-    if (!add(&s, out, len))
-        return false;
-    said(out, len, &stops[nstops - 1], "Added");
+    *sp = s;
     return true;
 }
 
-static bool cmd_on(int client, const words_t *w, char *out, size_t len)
+static bool parse_on(int client, const words_t *w, stop_t *sp, char *out, size_t len)
 {
     int kind = w->n >= 2 ? event_kind(w->tok[1]) : -1;
     if (kind < 0)
@@ -936,10 +992,50 @@ static bool cmd_on(int client, const words_t *w, char *out, size_t len)
     }
     if (s.addr > s.len)
         return fail(out, len, "%s", "The first block comes after the last.");
-    if (!add(&s, out, len))
+    *sp = s;
+    return true;
+}
+
+static bool parse_stop(int client, const words_t *w, stop_t *s, char *out, size_t len)
+{
+    const char *c = w->tok[0];
+    if (!strcmp(c, "break"))
+        return parse_break(client, w, s, out, len);
+    if (!strcmp(c, "watch"))
+        return parse_watch(client, w, s, out, len);
+    return parse_on(client, w, s, out, len);
+}
+
+static bool cmd_add(int client, const words_t *w, char *out, size_t len)
+{
+    // Large for the stack, and only used with the lock held.
+    static stop_t s;
+    if (!parse_stop(client, w, &s, out, len) || !add(&s, out, len))
         return false;
     said(out, len, &stops[nstops - 1], "Added");
     return true;
+}
+
+void debug_stops_resymbol(void)
+{
+    // Large for the stack, and only used with the lock held.
+    static words_t w;
+    static stop_t t;
+    for (int i = 0; i < nstops; i++) {
+        stop_t *s = &stops[i];
+        char line[512], err[256];
+        command_of(s, line, sizeof(line));
+        split(&w, line);
+        if (!parse_stop(s->client, &w, &t, err, sizeof(err))) {
+            picocalc_sim_log("%s kept where it was: %s", line, err);
+            continue;
+        }
+        t.id = s->id;
+        t.hits = s->hits;
+        t.spent = s->spent;
+        *s = t;
+    }
+    changed();
 }
 
 // clear, unwatch and off: the client's breakpoints at an address, its watches at one, or its
@@ -1127,16 +1223,12 @@ bool debug_stop_command(int client, const char *line, char *out, size_t outlen)
     bool ok;
     if (!w.n)
         ok = fail(out, outlen, "%s", "No command was given.");
-    else if (!strcmp(c, "break"))
-        ok = cmd_break(client, &w, out, outlen);
+    else if (!strcmp(c, "break") || !strcmp(c, "watch") || !strcmp(c, "on"))
+        ok = cmd_add(client, &w, out, outlen);
     else if (!strcmp(c, "clear"))
         ok = cmd_off(client, &w, out, outlen, PICOCALC_SIM_STOP_CODE);
-    else if (!strcmp(c, "watch"))
-        ok = cmd_watch(client, &w, out, outlen);
     else if (!strcmp(c, "unwatch"))
         ok = cmd_off(client, &w, out, outlen, PICOCALC_SIM_STOP_WATCH);
-    else if (!strcmp(c, "on"))
-        ok = cmd_on(client, &w, out, outlen);
     else if (!strcmp(c, "off"))
         ok = cmd_off(client, &w, out, outlen, -1);
     else if (!strcmp(c, "remove"))
@@ -1163,7 +1255,7 @@ bool debug_gdb_watch(bool set, uint32_t addr, uint32_t len, int access)
     bool ok = false;
     if (set) {
         stop_t s = {.kind = PICOCALC_SIM_STOP_WATCH, .client = DEBUG_GDB, .access = (unsigned)access, .addr = addr,
-                    .len = len, .enabled = true, .core = -1};
+                    .len = len, .len_given = true, .enabled = true, .core = -1};
         snprintf(s.expr, sizeof(s.expr), "%08x", (unsigned)addr);
         char out[128];
         ok = add(&s, out, sizeof(out));
