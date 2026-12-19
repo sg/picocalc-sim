@@ -1278,6 +1278,8 @@ void debug_resume(void)
         c->dbg_resume_pc = c->r[15];
     }
     debug_stop_reason_clear();
+    // A halt asked for while the machine was already halted has been met, and must not halt the run.
+    atomic_store(&dbg.halt_req, false);
     atomic_store(&dbg.halted, 0);
     picocalc_sim_machine_unlock();
 }

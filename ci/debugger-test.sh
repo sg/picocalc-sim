@@ -1,11 +1,12 @@
 #!/bin/sh
 # Runs tests/gdb's build under the script's debug commands, which do what the Debugger window does,
-# and fails unless: watching leaves the machine running; a halt stops both cores and makes the window
-# the debugger; reading memory leaves UART0's RX FIFO as it was and shows the SIO FIFO's read
-# register as ??; a breakpoint on count() stops there and a step moves on one instruction; breakpoints
-# inside count(), at its return address and on an interrupt handler stop there too; writing
-# release lets the firmware print it and reach its BKPT, which halts the machine; and once the window
-# detaches, the BKPT raises a HardFault as it does with no debugger.
+# and fails unless: watching leaves the machine running; a halt stops both cores and makes the
+# window the debugger; reading memory leaves UART0's RX FIFO as it was and shows the SIO FIFO's read
+# register as ??; a halt asked for while halted does not halt the run that follows; a breakpoint on
+# count() stops there and a step moves on one instruction; breakpoints inside count(), at its return
+# address and on an interrupt handler stop there too; writing release lets the firmware print it and
+# reach its BKPT, which halts the machine; and once the window detaches, the BKPT raises a HardFault
+# as it does with no debugger.
 #   ci/debugger-test.sh PICOCALC_SIM pico2|pico ELF
 # PICOCALC_SIM_ROM, if set, is the RP2040 boot ROM for the Pico build.
 set -u
@@ -26,6 +27,13 @@ wait 300
 debug halt
 debug dump $work/halt.txt $uart0 16
 debug dump $work/sio.txt d0000050 16
+debug wait 3000
+debug halt
+debug run
+wait 300
+debug dump $work/again.txt
+debug halt
+debug wait 3000
 debug break count
 debug run
 debug wait 3000
@@ -62,7 +70,7 @@ timeout 120 "$picocalc_sim" --headless --console --flash none --no-card --board 
 rc=$?
 
 # The Windows build writes the dumps with CRLF line ends.
-for f in watch.txt halt.txt sio.txt bp.txt step.txt mid.txt ret.txt irq.txt bkpt.txt; do
+for f in watch.txt halt.txt sio.txt again.txt bp.txt step.txt mid.txt ret.txt irq.txt bkpt.txt; do
     [ -f "$work/$f" ] && tr -d '\r' <"$work/$f" >"$work/$f.lf" && mv "$work/$f.lf" "$work/$f"
 done
 
@@ -89,6 +97,8 @@ check "halting did not stop both cores" 'sed -n 1p "$work/halt.txt" | grep -q ",
 check "UART0's RX FIFO did not hold the input sent" 'grep -q "^  RX FIFO: 2 of 32  -- 68 69$" "$work/halt.txt"'
 check "memory at UART0's data register did not read the first byte" 'grep -q "^$uart0  68 " "$work/halt.txt"'
 check "reading memory took a byte from UART0's RX FIFO" 'grep -q "^  RX FIFO: 2 of 32  -- 68 69$" "$work/sio.txt"'
+check "running after a halt asked for while halted did not leave the machine running" \
+    'sed -n 1p "$work/again.txt" | grep -q ", running$"'
 check "the SIO FIFO's read register did not show as ??" 'grep -q "^d0000050  .. .. .. .. .. .. .. .. ?? ?? ?? ??" "$work/sio.txt"'
 check "the breakpoint on count() did not stop core 0 there" 'sed -n 1p "$work/bp.txt" | grep -q "by core 0 at a breakpoint" &&
     count_line bp.txt 1 | grep -q "^=> "'

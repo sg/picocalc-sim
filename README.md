@@ -973,14 +973,15 @@ debugs it over the protocol as GDB would: halting on attach and on request, a br
 memory and registers through each core, the BKPT, programming flash, a reset that halts in the boot
 ROM, and the names and a breakpoint with a condition that `monitor` takes. `ci/debugger-test.sh`
 runs it under a script's `debug` commands instead, as the Debugger window would: watching, halting,
-a breakpoint and a step, breakpoints that translated code must stop at (inside a block, at a return
-address and at an interrupt handler), the BKPT halting and, once detached, raising a HardFault, and
-memory reads that leave a UART's FIFO and the SIO's FIFO as they were. `ci/stops-test.sh` checks the
-[stop commands](#breakpoints-and-stops) on the same program: data watches by variable and by
-address, a fault stop, breakpoints with a condition, a logged message, `after`, `once`, `core` and
-`disabled`, expressions, `print` in each format, the errors for mistyped ones, and every kind of
-stop set again as it was when the names are loaded again. Given an FTP server UF2 for a WiFi board
-as well, it checks SD card stops and a network connect stop.
+running on after a halt asked for while halted, a breakpoint and a step, breakpoints that translated
+code must stop at (inside a block, at a return address and at an interrupt handler), the BKPT
+halting and, once detached, raising a HardFault, and memory reads that leave a UART's FIFO and the
+SIO's FIFO as they were. `ci/stops-test.sh` checks the [stop commands](#breakpoints-and-stops) on
+the same program: data watches by variable and by address, a fault stop, breakpoints with a
+condition, a logged message, `after`, `once`, `core` and `disabled`, expressions, `print` in each
+format, the errors for mistyped ones, and every kind of stop set again as it was when the names are
+loaded again. Given an FTP server UF2 for a WiFi board as well, it checks SD card stops and a
+network connect stop.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames
