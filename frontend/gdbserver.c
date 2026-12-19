@@ -359,7 +359,7 @@ static void monitor(const char *hex)
                !strncmp(cmd, "off ", 4) || !strncmp(cmd, "watch ", 6) || !strncmp(cmd, "unwatch ", 8) ||
                !strncmp(cmd, "remove ", 7) || !strncmp(cmd, "enable ", 7) || !strncmp(cmd, "disable ", 8) ||
                !strcmp(cmd, "stops") || !strncmp(cmd, "events", 6) || !strncmp(cmd, "symbols", 7) ||
-               !strncmp(cmd, "print ", 6)) {
+               !strncmp(cmd, "print ", 6) || !strncmp(cmd, "backtrace", 9) || !strncmp(cmd, "bt", 2)) {
         static char out[3800];
         debug_stop_command(DEBUG_GDB, cmd, out, sizeof(out) - 2);
         size_t n = strlen(out);
@@ -374,7 +374,7 @@ static void monitor(const char *hex)
             "disabled, after <hits> and core 0|1; clear <address>|all, unwatch <address>|all, "
             "off <kind>|all, remove <n>, enable|disable <n>|all, stops, events [file]; symbols [ELF file] "
             "for the names these commands use; print <message>, with values in braces as a log message has "
-            "them\n");
+            "them; backtrace [core], the calls as the simulator finds them\n");
     }
     reply("OK");
 }

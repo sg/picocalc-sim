@@ -123,6 +123,8 @@ static void debug_command(int lineno, char *s)
         ok = picocalc_sim_dbg_step(atoi(arg));
     } else if (!strcmp(s, "over")) {
         ok = picocalc_sim_dbg_step_over(atoi(arg)) && wait_halted(5000);
+    } else if (!strcmp(s, "out")) {
+        ok = picocalc_sim_dbg_step_out(atoi(arg)) && wait_halted(5000);
     } else if (!strcmp(s, "write")) {
         char *value = arg;
         while (*value && !isspace((unsigned char)*value))
@@ -155,7 +157,7 @@ static void debug_command(int lineno, char *s)
     } else if (!strcmp(s, "break") || !strcmp(s, "clear") || !strcmp(s, "watch") || !strcmp(s, "unwatch") ||
                !strcmp(s, "on") || !strcmp(s, "off") || !strcmp(s, "remove") || !strcmp(s, "enable") ||
                !strcmp(s, "disable") || !strcmp(s, "stops") || !strcmp(s, "events") || !strcmp(s, "symbols") ||
-               !strcmp(s, "print")) {
+               !strcmp(s, "print") || !strcmp(s, "backtrace") || !strcmp(s, "bt")) {
         char line[512];
         static char out[16384];
         snprintf(line, sizeof(line), "%s %s", s, arg);
@@ -164,7 +166,7 @@ static void debug_command(int lineno, char *s)
             return;
         }
         if (!strcmp(s, "stops") || !strcmp(s, "print") || (!strcmp(s, "events") && !*arg) ||
-            (!strcmp(s, "symbols") && !*arg))
+            (!strcmp(s, "symbols") && !*arg) || !strcmp(s, "backtrace") || !strcmp(s, "bt"))
             for (char *l = out, *nl; *l; l = nl + 1) {
                 if (!(nl = strchr(l, '\n')))
                     nl = l + strlen(l) - 1;

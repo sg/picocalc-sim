@@ -13,6 +13,7 @@
 #include "expr.h"
 #include "picocalc-sim/debugger.h"
 #include "picocalc-sim/sim.h"
+#include "unwind.h"
 
 #define PAD_PDE (1u << 2)
 #define PAD_PUE (1u << 3)
@@ -128,6 +129,59 @@ bool picocalc_sim_dbg_step_over(int core)
     }
     picocalc_sim_machine_unlock();
     return ok && (call || picocalc_sim_dbg_step(core));
+}
+
+bool picocalc_sim_dbg_step_out(int core)
+{
+    picocalc_sim_machine_lock();
+    chip_t *m = debug_chip();
+    unwind_frame_t f[2];
+    bool ok = m && valid_core(core) && debug_halted(NULL) && unwind_calls(m, core, f, 2) == 2;
+    if (ok) {
+        debug_attach(DEBUG_WINDOW, true);
+        debug_step_from(core, f[1].sp);
+        ok = debug_breakpoint(DEBUG_STEP_OVER, f[1].pc, true);
+        if (ok)
+            debug_resume();
+    }
+    picocalc_sim_machine_unlock();
+    return ok;
+}
+
+int picocalc_sim_dbg_calls(int core, picocalc_sim_dbg_frame_t *out, int max)
+{
+    static unwind_frame_t f[256];
+    if (max > 256)
+        max = 256;
+    picocalc_sim_machine_lock();
+    chip_t *m = debug_chip();
+    int n = m && valid_core(core) ? unwind_calls(m, core, f, max) : 0;
+    for (int i = 0; i < n; i++) {
+        out[i] = (picocalc_sim_dbg_frame_t){.pc = f[i].pc, .sp = f[i].sp, .exception = f[i].exception,
+                                            .how = "rcpes"[f[i].how]};
+        if (f[i].exception)
+            unwind_exception_name(f[i].exception, out[i].handler, sizeof(out[i].handler));
+        char note[128];
+        elf_symbol_note(m->symbols, f[i].pc, note, sizeof(note));
+        // The note comes as " (name+0x12)".
+        if (note[0])
+            snprintf(out[i].where, sizeof(out[i].where), "%.*s", (int)strlen(note) - 3, note + 2);
+    }
+    picocalc_sim_machine_unlock();
+    return n;
+}
+
+const char *picocalc_sim_dbg_frame_text(int n, const picocalc_sim_dbg_frame_t *f, const picocalc_sim_dbg_frame_t *prev,
+                                        char *buf, size_t len)
+{
+    int at = snprintf(buf, len, "#%-2d %08x%s%s", n, f->pc, f->where[0] ? "  " : "", f->where);
+    if (at < 0 || (size_t)at >= len)
+        return buf;
+    if (f->how == 'e' && prev)
+        snprintf(buf + at, len - (size_t)at, "  (where %s interrupted it)", prev->handler);
+    else if (f->how == 's')
+        snprintf(buf + at, len - (size_t)at, "  (a return address found on the stack)");
+    return buf;
 }
 
 bool picocalc_sim_dbg_run_to(uint32_t addr)
@@ -1490,6 +1544,13 @@ bool picocalc_sim_dbg_dump(const char *path, uint32_t addr, size_t len)
             snprintf(raw, sizeof(raw), in->len == 4 ? "%04x %04x" : "%04x", in->hw[0], in->hw[1]);
             fprintf(f, "%s %08x  %-10s %s%s%s\n", in->addr == pc ? "=>" : "  ", in->addr, raw, in->text,
                     in->comment[0] ? "\t@ " : "", in->comment);
+        }
+        static picocalc_sim_dbg_frame_t frames[64];
+        int nframes = picocalc_sim_dbg_calls(core, frames, 64);
+        fprintf(f, "Calls:\n");
+        for (int i = 0; i < nframes; i++) {
+            char line[256];
+            fprintf(f, "  %s\n", picocalc_sim_dbg_frame_text(i, &frames[i], i ? &frames[i - 1] : NULL, line, sizeof(line)));
         }
     }
     const char *names[32];

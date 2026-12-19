@@ -404,12 +404,12 @@ all, GDB still connects and works at the instruction level: `x/8i $pc`, the regi
 Debug › Debugger opens a window on the machine that needs no toolchain or GDB: the code each core is
 running, disassembled as objdump writes it, the registers, memory, and how each peripheral is set
 up. Opening it only watches: the machine runs on, the window reads it ten times a second, and a BKPT
-raises a HardFault as it does with nothing attached. Halt (F5), Step (F11), Step over (F10) or
-setting a breakpoint or a stop makes the window the machine's debugger, as GDB is once it connects,
-so a BKPT halts the machine instead. Detach, or closing the window, clears the window's breakpoints
-and stops and lets the machine run. Symbols loads the firmware's ELF file for its function and
-variable names, as for an app that uf2loader installed from the SD card; they stay until another
-image is written, through restarts that write the same one again.
+raises a HardFault as it does with nothing attached. Halt (F5), Step (F11), Step over (F10), Step
+out (Shift+F11) or setting a breakpoint or a stop makes the window the machine's debugger, as GDB is
+once it connects, so a BKPT halts the machine instead. Detach, or closing the window, clears the
+window's breakpoints and stops and lets the machine run. Symbols loads the firmware's ELF file for
+its function and variable names, as for an app that uf2loader installed from the SD card; they stay
+until another image is written, through restarts that write the same one again.
 
 The window keeps its breakpoints, stops and watches for each firmware in `debugger.ini` in the
 [data folder](#settings-file), under an ELF file loaded with Symbols..., or else the ELF file the
@@ -423,16 +423,21 @@ closing the window leave the saved set as it was. Whenever the names change, as 
 flashed, each breakpoint and data watch works out its address again from the name or expression it
 was set with, so a breakpoint on a function follows it to wherever the new build put it.
 
-- **Code**: the instructions around the selected core's pc, with function names when an ELF file
-  was loaded, the function each branch goes to and the value each literal load reads. Clicking left
-  of an address sets or clears a breakpoint, shown as a dot, a diamond for one that only logs, or a
+- **Code**: the instructions around the selected core's pc, with function names when an ELF file was
+  loaded, the function each branch goes to and the value each literal load reads. Clicking left of
+  an address sets or clears a breakpoint, shown as a dot, a diamond for one that only logs, or a
   ring for one that is turned off. Right-clicking a line offers a breakpoint with a condition or
-  message, Run to here and Show in memory. The box above takes an
-  [address](#breakpoints-and-stops), such as `main+0x10` or `10000234`, and Follow pc keeps the pc
-  in view. The registers beside the code are highlighted where the last step or run changed
-  them, and while the machine is halted a double-click changes one. Step over runs a call (BL or
-  BLX) through to its return on the core shown, even one that recurses and comes back to the same
-  instruction deeper down first.
+  message, Run to here and Show in memory. The box above takes an [address](#breakpoints-and-stops),
+  such as `main+0x10` or `10000234`, and Follow pc keeps the pc in view. The registers beside the
+  code are highlighted where the last step or run changed them, and while the machine is halted a
+  double-click changes one. Step over runs a call (BL or BLX) through to its return on the core
+  shown, even one that recurses and comes back to the same instruction deeper down first. Under the
+  registers, while the machine is halted, Calls lists the calls that led to the pc, innermost first,
+  down to `main`. They are found from each function's instructions and the ELF file's call frame
+  information or, with no names, guessed from return addresses on the stack, which are shown greyed
+  with a question mark. A line marks where an exception interrupted the call below it. Clicking a
+  call shows its code, with the instruction it returns to marked. Step out runs until the function
+  the core is in returns to its caller, in the caller's frame.
 - **Memory**: 16 bytes a line as the selected core sees it, its SIO and PPB included. Reading
   memory here changes nothing in the machine: a peripheral register whose read would take something
   from it, such as a FIFO or a spinlock, shows as ?? instead. Clicking a byte changes it, except in
@@ -533,7 +538,7 @@ clear ADDRESS|all        unwatch VARIABLE|ADDRESS|all
 off sd-write|sd-read|net-connect|fault|all
 remove N                 enable N|all           disable N|all
 stops                    events [FILE]          symbols [FILE]
-print MESSAGE
+print MESSAGE            backtrace [CORE]
 ```
 
 A condition runs on to the next of those words, and a breakpoint's `log` takes the rest of the line
@@ -543,7 +548,9 @@ hits go by, each still counted, before the stop acts. `stops` lists the stops, n
 FILE. `symbols FILE` loads an ELF file's names as the window's Symbols does, and `symbols` alone
 says where the names come from, and whether the code running from flash is not the image last
 written, as when a loader has started an app. `print` gives a message with values in braces, as a
-breakpoint logs it, as core 0 has them now: `print counter {counter}, at {&counter:x}`.
+breakpoint logs it, as core 0 has them now: `print counter {counter}, at {&counter:x}`. `backtrace`,
+or `bt`, lists the calls as the window's Calls does, for core 0 or the core given, while the machine
+is halted.
 
 The window and GDB can be attached together. Either one halts and runs both cores, each keeps its
 own breakpoints, and the machine runs again only when the last of them detaches.
@@ -741,18 +748,18 @@ as dropping it on the window does. `uart0 send TEXT` and `uart1 send TEXT` send 
 its baud rate. `quit N` sets the exit code.
 
 `debug` does what the [Debugger](#debugger) window does: `debug halt`, `debug run` and `debug
-detach`; `debug step` and `debug over`, with the core (0 unless given); `debug write ADDRESS VALUE`,
-which writes VALUE (decimal, or hex after 0x) as a 32-bit word at an address such as `&counter`;
-`debug set PLACE [=] VALUE`, which gives a register, a variable or memory such as `*ptr` or
-`byte(x)` the value of an expression, as in `debug set counter = 0` or `debug set pc 0xf0000000`;
+detach`; `debug step`, `debug over` and `debug out`, with the core (0 unless given); `debug write
+ADDRESS VALUE`, which writes VALUE (decimal, or hex after 0x) as a 32-bit word at an address such as
+`&counter`; `debug set PLACE [=] VALUE`, which gives a register, a variable or memory such as `*ptr`
+or `byte(x)` the value of an expression, as in `debug set counter = 0` or `debug set pc 0xf0000000`;
 `debug wait MS`, which waits up to that long (5000 ms unless given) for the machine to halt; and
 `debug dump FILE [ADDRESS LENGTH]`, which saves what the window shows as text, with that much memory
 as well. The [breakpoint and stop commands](#breakpoints-and-stops) follow `debug` too, as in `debug
 break count if counter == 30`, `debug watch counter 4 write log` or `debug on sd-write`; `debug
-print`, `debug stops`, and `debug events` or `debug symbols` with no file, write to the log.
-Addresses, and the places and values `debug set` takes, are expressions as that section describes,
-so `&counter` is the variable's address and `counter` its value. A command that cannot be done is
-logged with its line number.
+print`, `debug backtrace`, `debug stops`, and `debug events` or `debug symbols` with no file, write
+to the log. Addresses, and the places and values `debug set` takes, are expressions as that section
+describes, so `&counter` is the variable's address and `counter` its value. A command that cannot be
+done is logged with its line number.
 
 ## How it works
 
@@ -972,21 +979,28 @@ loader is written again over it.
 `ci/gdb-test.sh` runs it on the Pico 2 and the Pico with the GDB server on, and `ci/gdb-client.py`
 debugs it over the protocol as GDB would: halting on attach and on request, a breakpoint and a step,
 memory and registers through each core, the BKPT, programming flash, a reset that halts in the boot
-ROM, and the names and a breakpoint with a condition that `monitor` takes. `ci/debugger-test.sh`
-runs it under a script's `debug` commands instead, as the Debugger window would: watching, halting,
-running on after a halt asked for while halted, a breakpoint and a step, breakpoints that translated
-code must stop at (inside a block, at a return address and at an interrupt handler), the BKPT
-halting and, once detached, raising a HardFault, and memory reads that leave a UART's FIFO and the
-SIO's FIFO as they were. `ci/stops-test.sh` checks the [stop commands](#breakpoints-and-stops) on
-the same program: data watches by variable and by address, a fault stop, breakpoints with a
-condition, a logged message, `after`, `once`, `core` and `disabled`, expressions, `print` in each
-format, the errors for mistyped ones, and every kind of stop set again as it was when the names are
-loaded again. Given an FTP server UF2 for a WiFi board as well, it checks SD card stops and a
-network connect stop.
+ROM, and the names, a breakpoint with a condition and the calls that `monitor` takes.
+`ci/debugger-test.sh` runs it under a script's `debug` commands instead, as the Debugger window
+would: watching, halting, running on after a halt asked for while halted, a breakpoint and a step,
+breakpoints that translated code must stop at (inside a block, at a return address and at an
+interrupt handler), the BKPT halting and, once detached, raising a HardFault, and memory reads that
+leave a UART's FIFO and the SIO's FIFO as they were. `ci/stops-test.sh` checks the
+[stop commands](#breakpoints-and-stops) on the same program: data watches by variable and by
+address, a fault stop, breakpoints with a condition, a logged message, `after`, `once`, `core` and
+`disabled`, expressions, `print` in each format, the errors for mistyped ones, and every kind of
+stop set again as it was when the names are loaded again. Given an FTP server UF2 for a WiFi board
+as well, it checks SD card stops and a network connect stop.
 
-`tests/calls` makes calls that nest, recurse, take a large stack frame and run in an interrupt, then
-faults. `ci/calls-test.sh` runs it on the Pico 2 and the Pico and checks that Step over a call that
-recurses stops after it in the same frame.
+`tests/calls` makes calls that nest, recurse, take a large stack frame or one sized at run time and
+run in an interrupt and on core 1, then faults. `ci/calls-test.sh` runs it on the Pico 2 and the
+Pico and checks that Step over a call that recurses stops after it in the same frame, and that a
+breakpoint on `isr_hardfault`, which the ELF file gives no size, stops there by that name. It checks
+that the calls are found from the call frame information, from prologues alone with that information
+hidden, and from the stack alone with the UF2 and no ELF file; that Step out stops in each caller,
+also when deeper calls return to the same instruction first and from an epilogue the call frame
+information leaves out; that the calls run on through a frame pointer, an interrupt and the fault to
+`main`; and that core 1's calls end at the boot ROM code that started it, also when they are found
+from its stack alone.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

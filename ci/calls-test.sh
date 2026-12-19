@@ -2,7 +2,14 @@
 # Runs tests/calls' build under the script's debug commands, and fails unless stepping over the call
 # by which down() recurses stops after that call in the same frame, rather than where a deeper call
 # returns to the same instruction first, and unless a breakpoint on isr_hardfault, which the ELF file
-# gives no size, stops the fault there under that name.
+# gives no size, stops the fault there under that name. Then fails unless the calls that led to
+# leaf() are found from the ELF file's call frame information, from the functions' prologues when it
+# has none, and from return addresses on the stack with a UF2 alone, on core 1 within its own stack; Step out stops in each caller
+# in turn, down() included, in down(3) from the start of down(2) though deeper calls return to the
+# same instruction first, and in main() from frame_hog() once it has given back its stack, where
+# the prologue alone would mislead; the call frame information finds main() past on_the_stack(),
+# whose array leaves only its frame pointer to go by; the calls run through an interrupt and through
+# the fault to main(); and core 1's calls end at the boot ROM code that started it.
 #   ci/calls-test.sh PICOCALC_SIM pico2|pico ELF
 # PICOCALC_SIM_ROM, if set, is the RP2040 boot ROM for the Pico build.
 set -u
@@ -33,9 +40,23 @@ pc_of() {
 sp_of() {
     core0 "$1" | sed -n 's/.* sp  *\([0-9a-f]\{8\}\).*/\1/p' | head -n 1
 }
+# A dump's call stack for core 0, or for core 1, a frame on each line as "pc  name  (note)".
+calls_of() {
+    core0 "$1" | sed -n '/^Calls:/,$s/^  #[0-9]* *//p'
+}
+core1_calls_of() {
+    tr -d '\r' <"$work/$1" | sed -n '/^== Core 1/,/^== [^C]/p' | sed -n '/^Calls:/,$s/^  #[0-9]* *//p'
+}
+# The calls' addresses, or their names, on one line.
+pcs_of() {
+    calls_of "$1" | awk '{printf "%s ", $1}'
+}
+names_of() {
+    calls_of "$1" | awk '{printf "%s ", $2}'
+}
 run() {
     timeout 60 "$picocalc_sim" --headless --flash none --no-card --board "$board" \
-        ${PICOCALC_SIM_ROM:+--rom "$PICOCALC_SIM_ROM"} --script "$work/$1" "$elf" >"$work/out.log" 2>"$work/err.log"
+        ${PICOCALC_SIM_ROM:+--rom "$PICOCALC_SIM_ROM"} --script "$work/$1" "${2:-$elf}" >"$work/out.log" 2>"$work/err.log"
 }
 
 # down() recurses through the BL at down+0xe in both builds; the first to reach it is down(3).
@@ -64,5 +85,123 @@ EOF
 run label.pcs
 check "the fault stopped at isr_hardfault by that name: $(core0 label.txt | head -n 1)" \
     'core0 label.txt | head -n 1 | grep -q "at [0-9a-f]\{8\} (isr_hardfault)$"'
+
+# The instruction after frame_hog's add sp, #160 in each build.
+case $board in
+pico2) given_back=frame_hog+0x2a ;;
+*) given_back=frame_hog+0x22 ;;
+esac
+cat >"$work/calls.pcs" <<EOF
+debug break leaf
+debug wait 3000
+debug clear leaf
+debug dump $work/leaf.txt
+debug out 0
+debug dump $work/out1.txt
+debug out 0
+debug dump $work/out2.txt
+debug out 0
+debug dump $work/out3.txt
+debug break $given_back
+debug run
+debug wait 3000
+debug clear $given_back
+debug dump $work/hog.txt
+debug out 0
+debug dump $work/hog-out.txt
+debug break leaf if r0 == 22
+debug run
+debug wait 3000
+debug clear leaf
+debug dump $work/vla.txt
+debug break in_irq
+debug run
+debug wait 3000
+debug clear in_irq
+debug dump $work/irq.txt
+debug break on_core1
+debug run
+debug wait 3000
+debug clear on_core1
+debug dump $work/core1.txt
+debug on fault
+debug run
+debug wait 3000
+debug dump $work/fault.txt
+quit 0
+EOF
+run calls.pcs
+check "the calls at leaf from the call frame information: $(names_of leaf.txt)" \
+    'names_of leaf.txt | grep -Eq "^leaf (down\+0x[0-9a-f]+ ){3,4}main\+0x[0-9a-f]+ $" && ! calls_of leaf.txt | grep -q "(a return"'
+for n in 1 2 3; do
+    from=$([ $n = 1 ] && echo leaf.txt || echo out$((n - 1)).txt)
+    check "step out $n stopped at $(pc_of out$n.txt) with sp $(sp_of out$n.txt), the caller $(pcs_of $from | cut -d" " -f2) found before it" \
+        '[ -n "$(pc_of out$n.txt)" ] && [ "$(pc_of out$n.txt)" = "$(pcs_of $from | cut -d" " -f2)" ] &&
+         [ $((0x$(sp_of out$n.txt))) -ge $((0x$(sp_of $from))) ]'
+done
+check "the last two step outs stopped at the same return address in down, with sp going up" \
+    '[ "$(pc_of out2.txt)" = "$(pc_of out3.txt)" ] && [ $((0x$(sp_of out3.txt))) -gt $((0x$(sp_of out2.txt))) ]'
+check "step out from $given_back, after frame_hog gave back its stack, stopped in $(calls_of hog-out.txt | head -n 1)" \
+    'calls_of hog-out.txt | head -n 1 | grep -q "  main+0x[0-9a-f]*$" && ! calls_of hog.txt | grep -q "(a return"'
+check "the calls past on_the_stack's array: $(calls_of vla.txt | tr -s " " | tr "\n" ";")" \
+    'names_of vla.txt | grep -Eq "^leaf on_the_stack\+0x[0-9a-f]+ main\+0x[0-9a-f]+ $" && ! calls_of vla.txt | grep -q "(a return"'
+check "the calls in the interrupt: $(names_of irq.txt)" \
+    'names_of irq.txt | grep -Eq "^in_irq .* main\+0x[0-9a-f]+ $" && calls_of irq.txt | grep -q "(where IRQ [0-9]* interrupted it)$"'
+check "the calls on core 1, to the boot ROM that started it: $(core1_calls_of core1.txt | tr -s " " | tr "\n" ";")" \
+    'core1_calls_of core1.txt | awk "{print \$2}" | tr "\n" " " | grep -Eq "^on_core1 core1_main\+0x[0-9a-f]+ (core1_wrapper\+0x[0-9a-f]+ )? $" &&
+     core1_calls_of core1.txt | tail -n 1 | grep -Eq "^0000[0-7][0-9a-f]{3}$"'
+check "the calls at the fault: $(names_of fault.txt)" \
+    'names_of fault.txt | grep -Eq "^isr_hardfault fault_here main\+0x[0-9a-f]+ $" &&
+     calls_of fault.txt | sed -n 2p | grep -q "fault_here  (where HardFault interrupted it)$"'
+
+cat >"$work/recur.pcs" <<EOF
+debug break down
+debug wait 3000
+debug run
+debug wait 3000
+debug clear down
+debug dump $work/down2.txt
+debug out 0
+debug dump $work/recur.txt
+quit 0
+EOF
+run recur.pcs
+check "step out from down(2) at $(pc_of down2.txt) stopped in down(3): $(calls_of recur.txt | tr -s " " | tr "\n" ";")" \
+    'names_of down2.txt | grep -Eq "^down down\+0x[0-9a-f]+ main" && names_of recur.txt | grep -Eq "^down\+0x[0-9a-f]+ main\+0x[0-9a-f]+ $"'
+
+# The ELF file with its call frame information hidden under another section name.
+python3 -I -c 'import sys; d = open(sys.argv[1], "rb").read(); open(sys.argv[2], "wb").write(d.replace(b".debug_frame\0", b".nodbg_frame\0"))' \
+    "$elf" "$work/prologue.elf"
+cat >"$work/prologue.pcs" <<EOF
+debug break leaf
+debug wait 3000
+debug dump $work/prologue.txt
+quit 0
+EOF
+run prologue.pcs "$work/prologue.elf"
+check "the calls at leaf from prologues alone: $(names_of prologue.txt)" \
+    '[ "$(names_of prologue.txt)" = "$(names_of leaf.txt)" ] && ! calls_of prologue.txt | grep -q "(a return"'
+
+# The UF2 with no ELF file beside it, so with no names.
+cp "${elf%.elf}.uf2" "$work/alone.uf2"
+core1_at=$(core1_calls_of core1.txt | head -n 1 | cut -d" " -f1)
+cat >"$work/scan.pcs" <<EOF
+debug break $(pcs_of leaf.txt | cut -d" " -f1)
+debug wait 3000
+debug dump $work/scan.txt
+debug clear $(pcs_of leaf.txt | cut -d" " -f1)
+debug break $core1_at
+debug run
+debug wait 3000
+debug dump $work/scan1.txt
+quit 0
+EOF
+run scan.pcs "$work/alone.uf2"
+check "the calls at leaf from the stack alone: $(pcs_of scan.txt)" \
+    'case "$(pcs_of scan.txt)" in "$(pcs_of leaf.txt)"*) true ;; *) false ;; esac &&
+     [ "$(calls_of scan.txt | grep -c "(a return address found on the stack)$")" -ge 3 ]'
+check "the calls on core 1 from its stack alone, to the boot ROM: $(core1_calls_of scan1.txt | awk '{printf "%s ", $1}')" \
+    '[ "$(core1_calls_of scan1.txt | head -n 1 | cut -d" " -f1)" = "$core1_at" ] &&
+     core1_calls_of scan1.txt | tail -n 1 | grep -Eq "^0000[0-7][0-9a-f]{3} "'
 
 [ -z "$fail" ]

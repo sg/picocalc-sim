@@ -16,11 +16,16 @@ bool elf_file(const char *path);
 // gives, or the RP2040's for an image without one.
 bool elf_load(const char *path, uf2_file_t *out, char *err, size_t errlen);
 
-// The function and data symbols, the latter for a debugger to find variables by.
+// The function and data symbols, the latter for a debugger to find variables by, and the call frame
+// information in .debug_frame, by which a debugger finds the calls that led to an instruction.
 typedef struct elf_symbols {
     struct elf_symbol *syms;
     size_t count, functions;
     char *names;
+    uint8_t *frame;
+    size_t frame_len;
+    struct elf_fde *fdes;
+    size_t nfdes;
 } elf_symbols_t;
 
 // Returns false, with none kept, for a file that is not an ELF or has no function symbols.
@@ -31,3 +36,8 @@ const char *elf_symbol_note(const elf_symbols_t *s, uint32_t addr, char *buf, si
 // The function or variable addr is in, with addr's offset into it; NULL if none.
 const char *elf_symbol_at(const elf_symbols_t *s, uint32_t addr, uint32_t *offset);
 bool elf_symbol_find(const elf_symbols_t *s, const char *name, uint32_t *addr, uint32_t *size, bool *func);
+// The start and size of the function addr is in; false if none.
+bool elf_function_at(const elf_symbols_t *s, uint32_t addr, uint32_t *start, uint32_t *size);
+// The .debug_frame entry for the code at addr: its CIE and FDE, each from its length field on,
+// within the section of frame_len bytes at s->frame. False if no entry covers addr.
+bool elf_frame_entry(const elf_symbols_t *s, uint32_t addr, uint32_t *cie, uint32_t *fde);

@@ -1215,6 +1215,28 @@ static bool cmd_symbols(const char *arg, char *out, size_t len)
     return true;
 }
 
+static bool cmd_backtrace(const words_t *w, char *out, size_t len)
+{
+    int core = w->n > 1 ? atoi(w->tok[1]) : 0;
+    if (w->n > 2 || (w->n > 1 && strcmp(w->tok[1], "0") && strcmp(w->tok[1], "1")))
+        return fail(out, len, "%s", "backtrace takes a core, 0 or 1.");
+    if (!debug_halted(NULL))
+        return fail(out, len, "%s", "The machine is running; halt it to see the calls.");
+    static picocalc_sim_dbg_frame_t frames[64];
+    int n = picocalc_sim_dbg_calls(core, frames, 64);
+    size_t at = 0;
+    out[0] = '\0';
+    for (int i = 0; i < n && at < len; i++) {
+        char line[256];
+        int k = snprintf(out + at, len - at, "%s\n",
+                         picocalc_sim_dbg_frame_text(i, &frames[i], i ? &frames[i - 1] : NULL, line, sizeof(line)));
+        if (k < 0)
+            break;
+        at += (size_t)k;
+    }
+    return true;
+}
+
 bool debug_stop_command(int client, const char *line, char *out, size_t outlen)
 {
     // Reading an ELF file is done without the machine's lock.
@@ -1247,6 +1269,8 @@ bool debug_stop_command(int client, const char *line, char *out, size_t outlen)
         ok = cmd_events(&w, out, outlen);
     else if (!strcmp(c, "print"))
         ok = cmd_print(&w, out, outlen);
+    else if (!strcmp(c, "backtrace") || !strcmp(c, "bt"))
+        ok = cmd_backtrace(&w, out, outlen);
     else
         ok = fail(out, outlen, "There is no stop command \"%s\".", c);
     picocalc_sim_machine_unlock();

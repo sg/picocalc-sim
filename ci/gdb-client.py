@@ -2,7 +2,7 @@
 """Debugs tests/gdb over picocalc-sim's GDB server as GDB would, and exits nonzero at the first
 thing that goes wrong: halting on attach and on request, a breakpoint, a step, write and read
 watchpoints, the names monitor uses, a breakpoint with a condition and a fault stop set with
-monitor, memory and register access through each core, stopping at the firmware's BKPT and stepping
+monitor, the calls monitor backtrace finds, memory and register access through each core, stopping at the firmware's BKPT and stepping
 past it, programming flash, and a reset that halts at the boot ROM's reset vector.
 
     ci/gdb-client.py PORT ELF
@@ -183,6 +183,9 @@ def main():
     stop = g.ask("vCont;c")
     check(stop.startswith("T05") and g.reg(pc) == count and g.read32(counter) == target,
           "stopped at count once counter was %d: %s" % (g.read32(counter), stop))
+    g.console = ""
+    check(g.ask("qRcmd," + b"backtrace".hex()) == "OK" and g.console.startswith("#0  %08x  count\n" % count) and
+          "  main+0x" in g.console, "monitor backtrace: " + " / ".join(g.console.strip().splitlines()))
     g.console = ""
     check(g.ask("qRcmd," + b"clear count".hex()) == "OK" and "Removed 1 breakpoint." in g.console,
           "monitor clear: " + g.console.strip())

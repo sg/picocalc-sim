@@ -2483,6 +2483,11 @@ struct debugger_t {
     std::vector<uint32_t> before;
     std::vector<picocalc_sim_dbg_insn_t> code;
     std::vector<uint32_t> bps;
+    // The calls that led to where the core is halted, and the one chosen to show, or -1. Showing a
+    // caller's code stops following pc only until the machine moves again, if it was followed.
+    std::vector<picocalc_sim_dbg_frame_t> calls;
+    int frame = -1;
+    bool follow_again = false;
     bool follow = true;
     uint32_t code_at = 0;
     int code_lines = 32;
@@ -2571,6 +2576,11 @@ void debugger_read()
         dbgw.code_at = picocalc_sim_dbg_back(dbgw.core, pc, dbgw.code_lines / 3);
     dbgw.code.resize((size_t)dbgw.code_lines);
     picocalc_sim_dbg_disassemble(dbgw.core, dbgw.code_at, dbgw.code_lines, dbgw.code.data());
+    dbgw.calls.resize(64);
+    n = dbgw.st.halted ? picocalc_sim_dbg_calls(dbgw.core, dbgw.calls.data(), 64) : 0;
+    dbgw.calls.resize((size_t)n);
+    if (dbgw.frame >= n)
+        dbgw.frame = -1;
     uint32_t bps[64];
     n = std::min(picocalc_sim_dbg_breakpoints(bps, 64), 64);
     dbgw.bps.assign(bps, bps + n);
@@ -2729,6 +2739,10 @@ void debugger_moving()
         dbgw.before.push_back(r.value);
     for (auto &w : dbgw.watches)
         w.before = w.text;
+    dbgw.frame = -1;
+    if (dbgw.follow_again)
+        dbgw.follow = true;
+    dbgw.follow_again = false;
     dbgw.stale = true;
     dbgw.message.clear();
 }
@@ -2754,7 +2768,7 @@ int debugger_bp_state(uint32_t addr)
 void debugger_show_code(uint32_t addr)
 {
     dbgw.code_at = picocalc_sim_dbg_back(dbgw.core, addr & ~1u, dbgw.code_lines / 3);
-    dbgw.follow = false;
+    dbgw.follow = dbgw.follow_again = false;
     dbgw.stale = true;
     dbgw.select_tab = TAB_CODE;
 }
@@ -2833,7 +2847,8 @@ void debugger_toolbar()
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!st.halted);
-    if (ImGui::Button("Step") || (st.halted && keys && ImGui::IsKeyPressed(ImGuiKey_F11, false))) {
+    if (ImGui::Button("Step") ||
+        (st.halted && keys && !ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_F11, false))) {
         debugger_moving();
         picocalc_sim_dbg_step(dbgw.core);
     }
@@ -2844,6 +2859,16 @@ void debugger_toolbar()
         picocalc_sim_dbg_step_over(dbgw.core);
     }
     tip("Runs one instruction, or a whole call until it returns (F10)");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!st.halted || dbgw.calls.size() < 2);
+    if (ImGui::Button("Step out") ||
+        (st.halted && keys && ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_F11) && dbgw.calls.size() > 1)) {
+        debugger_moving();
+        if (!picocalc_sim_dbg_step_out(dbgw.core))
+            dbgw.message = "The function's caller could not be found.";
+    }
+    ImGui::EndDisabled();
+    tip("Runs until the function the core is in returns to its caller (Shift+F11)");
     ImGui::EndDisabled();
     for (int c = 0; c < 2; c++) {
         ImGui::SameLine();
@@ -2915,6 +2940,46 @@ void debugger_toolbar()
     }
 }
 
+// The call stack under the registers: a click on a frame shows its code.
+void debugger_calls()
+{
+    ImGui::BeginChild("calls", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    ImGui::TextDisabled("Calls");
+    tip("The calls that led to where the core is halted, found from each function's instructions and "
+        "the ELF file's call frame information, or guessed from return addresses on the stack");
+    for (size_t i = 0; i < dbgw.calls.size(); i++) {
+        const picocalc_sim_dbg_frame_t &f = dbgw.calls[i];
+        if (f.how == 'e' && i > 0)
+            ImGui::TextDisabled("  %s interrupted:", dbgw.calls[i - 1].handler);
+        char label[160];
+        snprintf(label, sizeof(label), "#%-2d %08x  %s%s", (int)i, f.pc, f.where, f.how == 's' ? " ?" : "");
+        ImGui::PushID((int)i);
+        if (f.how == 's')
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        if (ImGui::Selectable(label, dbgw.frame == (int)i || (dbgw.frame < 0 && i == 0))) {
+            dbgw.frame = (int)i;
+            bool following = dbgw.follow || dbgw.follow_again;
+            if (i == 0 && following) {
+                dbgw.follow = true;
+                dbgw.follow_again = false;
+                dbgw.code_at = picocalc_sim_dbg_back(dbgw.core, f.pc, dbgw.code_lines / 3);
+                dbgw.stale = true;
+            } else {
+                debugger_show_code(f.pc);
+                dbgw.follow_again = following;
+            }
+        }
+        if (f.how == 's')
+            ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("sp %08x%s%s", f.sp,
+                              f.how == 's' ? "\nA return address found on the stack, which may be left from an earlier call" : "",
+                              f.how == 'p' ? "\nFound from the function's own instructions" : "");
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+}
+
 void debugger_code()
 {
     float em = ImGui::GetFontSize();
@@ -2925,14 +2990,16 @@ void debugger_code()
         uint32_t addr;
         if (debugger_address(dbgw.code_goto, &addr)) {
             dbgw.code_at = addr & ~1u;
-            dbgw.follow = false;
+            dbgw.follow = dbgw.follow_again = false;
             dbgw.message.clear();
         }
         dbgw.stale = true;
     }
     ImGui::SameLine();
-    if (ImGui::Checkbox("Follow pc", &dbgw.follow))
+    if (ImGui::Checkbox("Follow pc", &dbgw.follow)) {
+        dbgw.follow_again = false;
         dbgw.stale = true;
+    }
     tip("Keeps the instruction the core is at in view");
     float line = ImGui::GetTextLineHeightWithSpacing();
     int lines = std::max(4, (int)(ImGui::GetContentRegionAvail().y / line) - 1);
@@ -2954,8 +3021,10 @@ void debugger_code()
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             bool at_pc = in.addr == pc && dbgw.st.ready;
+            bool at_frame = dbgw.frame > 0 && in.addr == dbgw.calls[(size_t)dbgw.frame].pc;
             ImVec2 cell = ImGui::GetCursorScreenPos();
-            ImGui::Selectable("##row", at_pc, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+            ImGui::Selectable("##row", at_pc || at_frame,
+                              ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && ImGui::GetMousePos().x < cell.x + 2.5f * em)
                 debugger_toggle_bp(in.addr);
             if (ImGui::BeginPopupContextItem("line")) {
@@ -3011,7 +3080,12 @@ void debugger_code()
                 }
             }
             ImGui::SetCursorScreenPos(ImVec2(cell.x + 1.2f * em, cell.y));
-            ImGui::TextUnformatted(at_pc ? ">" : " ");
+            if (at_frame && !at_pc) {
+                ImGui::TextDisabled(">");
+                ImGui::SetItemTooltip("Where frame #%d returns to", dbgw.frame);
+            } else {
+                ImGui::TextUnformatted(at_pc ? ">" : " ");
+            }
             ImGui::TableNextColumn();
             if (in.label[0]) {
                 ImGui::TextDisabled("%08x", in.addr);
@@ -3052,7 +3126,16 @@ void debugger_code()
     ImGui::EndChild();
 
     ImGui::SameLine();
-    ImGui::BeginChild("regs", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    ImGui::BeginGroup();
+    float row = ImGui::GetTextLineHeightWithSpacing(), avail = ImGui::GetContentRegionAvail().y;
+    size_t rows = dbgw.calls.size();
+    for (size_t i = 1; i < dbgw.calls.size(); i++)
+        rows += dbgw.calls[i].how == 'e';
+    float calls_h = dbgw.calls.empty() ? 0
+                                       : std::min(0.45f * avail, ((float)rows + 2.5f) * row +
+                                                                     2 * ImGui::GetStyle().WindowPadding.y);
+    ImGui::BeginChild("regs", ImVec2(0, calls_h > 0 ? avail - calls_h - ImGui::GetStyle().ItemSpacing.y : 0),
+                      ImGuiChildFlags_Borders);
     bool fp_open = true;
     if (ImGui::BeginTable("regs", 2, ImGuiTableFlags_SizingFixedFit)) {
         for (size_t i = 0; i < dbgw.regs.size(); i++) {
@@ -3119,6 +3202,9 @@ void debugger_code()
     if (dbgw.st.halted)
         note("Double-click a value to change it.");
     ImGui::EndChild();
+    if (calls_h > 0)
+        debugger_calls();
+    ImGui::EndGroup();
 }
 
 void debugger_memory()

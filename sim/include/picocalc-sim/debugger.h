@@ -35,8 +35,31 @@ void picocalc_sim_dbg_run(void);
 bool picocalc_sim_dbg_step(int core);
 // Steps over a call: runs until the instruction after it, or else steps.
 bool picocalc_sim_dbg_step_over(int core);
+// Runs until the function the core is in returns to its caller, in the caller's frame.
+bool picocalc_sim_dbg_step_out(int core);
 // Runs until a core reaches addr, or until anything else halts the machine first.
 bool picocalc_sim_dbg_run_to(uint32_t addr);
+
+typedef struct {
+    uint32_t pc, sp;
+    // The exception the frame's code runs in, 0 in Thread mode, and its name, such as "HardFault" or
+    // "IRQ 3".
+    uint16_t exception;
+    char handler[16];
+    // How the frame was found: 'r' from the core's registers, 'c' from the ELF file's call frame
+    // information, 'p' from the function's own instructions, what its prologue pushed or its epilogue
+    // has left to restore, 'e' from the registers an exception saved when it interrupted the code, 's'
+    // from a return address found on the stack, which may be left from an earlier call.
+    char how;
+    // "function+0x12", or "" without names.
+    char where[96];
+} picocalc_sim_dbg_frame_t;
+
+// The calls that led to where the core stands, innermost first; returns how many, at most max.
+int picocalc_sim_dbg_calls(int core, picocalc_sim_dbg_frame_t *out, int max);
+// Frame n as a line of a backtrace, such as "#1  10000202  down+0x12"; prev is frame n-1, or NULL.
+const char *picocalc_sim_dbg_frame_text(int n, const picocalc_sim_dbg_frame_t *f, const picocalc_sim_dbg_frame_t *prev,
+                                        char *buf, size_t len);
 void picocalc_sim_dbg_detach(void);
 // Sets a plain breakpoint, or takes away all the window's breakpoints at addr.
 bool picocalc_sim_dbg_breakpoint(uint32_t addr, bool set);

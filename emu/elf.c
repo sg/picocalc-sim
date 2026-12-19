@@ -5,6 +5,7 @@
 #include "elf.h"
 
 #define PT_LOAD 1
+#define SHT_PROGBITS 1
 #define SHT_SYMTAB 2
 #define STT_OBJECT 1
 #define STT_FUNC 2
@@ -16,6 +17,10 @@ struct elf_symbol {
     // Which of the names at one address to prefer, highest first: one with its own size, then a
     // global, then a weak one.
     uint8_t rank;
+};
+
+struct elf_fde {
+    uint32_t start, end, cie, fde;
 };
 
 static bool read_at(FILE *f, uint32_t off, void *buf, size_t len)
@@ -178,6 +183,61 @@ static int by_symbol_addr(const void *a, const void *b)
     return x->name < y->name ? -1 : x->name > y->name;
 }
 
+static int by_fde_start(const void *a, const void *b)
+{
+    uint32_t x = ((const struct elf_fde *)a)->start, y = ((const struct elf_fde *)b)->start;
+    return x < y ? -1 : x > y;
+}
+
+// Keeps .debug_frame and an index of its FDEs by address. 64-bit DWARF entries end the index, as
+// nothing built for these chips uses them.
+static void load_frames(FILE *f, const uint8_t h[52], elf_symbols_t *out)
+{
+    uint32_t shoff = rd32le(h + 32);
+    unsigned shentsize = rd16le(h + 46), shnum = rd16le(h + 48), shstrndx = rd16le(h + 50);
+    uint8_t strsh[40];
+    if (shentsize < 40 || shstrndx >= shnum || !read_at(f, shoff + shstrndx * shentsize, strsh, sizeof(strsh)))
+        return;
+    uint32_t stroff = rd32le(strsh + 16), strsize = rd32le(strsh + 20);
+    for (unsigned i = 0; i < shnum; i++) {
+        uint8_t sh[40];
+        char name[13];
+        if (!read_at(f, shoff + i * shentsize, sh, sizeof(sh)) || rd32le(sh + 4) != SHT_PROGBITS ||
+            rd32le(sh) + sizeof(name) > strsize || !read_at(f, stroff + rd32le(sh), name, sizeof(name)) ||
+            memcmp(name, ".debug_frame", sizeof(name)) != 0)
+            continue;
+        uint32_t off = rd32le(sh + 16), size = rd32le(sh + 20);
+        out->frame = malloc(size ? size : 1);
+        if (!out->frame || !read_at(f, off, out->frame, size)) {
+            free(out->frame);
+            out->frame = NULL;
+            return;
+        }
+        out->frame_len = size;
+        size_t cap = 0;
+        for (uint32_t at = 0; at + 16 <= size;) {
+            uint32_t len = rd32le(out->frame + at), id = rd32le(out->frame + at + 4);
+            if (len == 0xffffffffu || len < 12 || len > size - at - 4)
+                break;
+            if (id != 0xffffffffu && id + 4 <= size) {
+                if (out->nfdes == cap) {
+                    struct elf_fde *more = realloc(out->fdes, (cap ? cap * 2 : 256) * sizeof(*out->fdes));
+                    if (!more)
+                        break;
+                    out->fdes = more;
+                    cap = cap ? cap * 2 : 256;
+                }
+                uint32_t start = rd32le(out->frame + at + 8) & ~1u, range = rd32le(out->frame + at + 12);
+                out->fdes[out->nfdes++] = (struct elf_fde){start, start + range, id, at};
+            }
+            at += len + 4;
+        }
+        if (out->nfdes)
+            qsort(out->fdes, out->nfdes, sizeof(*out->fdes), by_fde_start);
+        return;
+    }
+}
+
 bool elf_symbols_load(const char *path, elf_symbols_t *out)
 {
     memset(out, 0, sizeof(*out));
@@ -225,6 +285,8 @@ bool elf_symbols_load(const char *path, elf_symbols_t *out)
         free(table);
         break;
     }
+    if (out->functions)
+        load_frames(f, h, out);
     fclose(f);
     if (!out->functions) {
         elf_symbols_free(out);
@@ -251,6 +313,8 @@ void elf_symbols_free(elf_symbols_t *s)
 {
     free(s->syms);
     free(s->names);
+    free(s->frame);
+    free(s->fdes);
     memset(s, 0, sizeof(*s));
 }
 
@@ -308,5 +372,37 @@ bool elf_symbol_find(const elf_symbols_t *s, const char *name, uint32_t *addr, u
             return true;
         }
     }
+    return false;
+}
+
+bool elf_function_at(const elf_symbols_t *s, uint32_t addr, uint32_t *start, uint32_t *size)
+{
+    const struct elf_symbol *e = containing(s, addr & ~1u, true);
+    if (!e)
+        return false;
+    *start = e->addr;
+    *size = e->size;
+    return true;
+}
+
+bool elf_frame_entry(const elf_symbols_t *s, uint32_t addr, uint32_t *cie, uint32_t *fde)
+{
+    if (!s || !s->nfdes)
+        return false;
+    size_t lo = 0, hi = s->nfdes;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (s->fdes[mid].start <= addr)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    // A few before the nearest, for an entry that covers more than the one after it starts at.
+    for (size_t i = lo; i-- > 0 && lo - i <= 4;)
+        if (addr - s->fdes[i].start < s->fdes[i].end - s->fdes[i].start) {
+            *cie = s->fdes[i].cie;
+            *fde = s->fdes[i].fde;
+            return true;
+        }
     return false;
 }
