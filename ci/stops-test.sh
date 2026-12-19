@@ -225,8 +225,9 @@ check "a hex number without 0x was not named" 'grep -q "\"1f\" is not a number: 
 check "an unknown name in a message was not named" 'grep -q "There is no register or symbol \"nosuch\"\.$" "$work/brk.log"'
 
 # Loading the names again sets every stop again from the command that would set it, which must give
-# each one back as it was.
+# each one back as it was. The machine is halted so that no stop is hit between the two lists.
 cat >"$work/again.pcs" <<EOF
+debug halt
 debug break count if counter == 30 core 0 after 2 once disabled log "quoted {counter:x}"
 debug break main+0xe
 debug watch counter changes log
