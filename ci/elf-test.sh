@@ -100,13 +100,15 @@ else
 fi
 
 # The RAM build's stop_here is elsewhere, so the breakpoint must move when the flash build's names
-# replace its own. A restart halts at the boot ROM while the script's debugger is attached.
+# replace its own. The machine stays halted through a restart, so halting it first makes the next
+# run start from reset at debug run, whether or not the first one reached stop_here in the meantime.
 cat >"$work/move.pcs" <<EOF
 debug symbols "$dir/elf-ram-pico2.elf"
 debug break stop_here
 debug stops
 debug symbols "$dir/elf-pico2.elf"
 debug stops
+debug halt
 restart
 debug run
 debug wait 5000
