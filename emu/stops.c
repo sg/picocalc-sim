@@ -8,6 +8,7 @@
 #include "debug.h"
 #include "elf.h"
 #include "expr.h"
+#include "profile.h"
 #include "picocalc-sim/debugger.h"
 #include "picocalc-sim/sim.h"
 
@@ -1271,8 +1272,14 @@ bool debug_stop_command(int client, const char *line, char *out, size_t outlen)
         ok = cmd_print(&w, out, outlen);
     else if (!strcmp(c, "backtrace") || !strcmp(c, "bt"))
         ok = cmd_backtrace(&w, out, outlen);
-    else
+    else if (!strcmp(c, "profile")) {
+        char file[512] = "";
+        if (w.n > 2)
+            text_of(&w, 2, w.n, file, sizeof(file));
+        ok = profile_command(w.n - 1, w.tok + 1, file, out, outlen);
+    } else {
         ok = fail(out, outlen, "There is no stop command \"%s\".", c);
+    }
     picocalc_sim_machine_unlock();
     return ok;
 }

@@ -2,11 +2,13 @@
 """Debugs tests/gdb over picocalc-sim's GDB server as GDB would, and exits nonzero at the first
 thing that goes wrong: halting on attach and on request, a breakpoint, a step, write and read
 watchpoints, the names monitor uses, a breakpoint with a condition and a fault stop set with
-monitor, the calls monitor backtrace finds, memory and register access through each core, stopping at the firmware's BKPT and stepping
-past it, programming flash, and a reset that halts at the boot ROM's reset vector.
+monitor, the calls monitor backtrace finds, the profile monitor profile takes, memory and register
+access through each core, stopping at the firmware's BKPT and stepping past it, programming flash,
+and a reset that halts at the boot ROM's reset vector.
 
     ci/gdb-client.py PORT ELF
 """
+import re
 import socket
 import struct
 import sys
@@ -175,6 +177,10 @@ def main():
     g.console = ""
     check(g.ask("qRcmd," + b"symbols".hex()) == "OK" and "functions and" in g.console and ".elf" in g.console,
           "monitor symbols: " + g.console.strip())
+    # The profiler samples from here to the breakpoint below.
+    g.console = ""
+    check(g.ask("qRcmd," + b"profile start calls".hex()) == "OK" and "Sampling every 100 us" in g.console,
+          "monitor profile start: " + g.console.strip())
     # A breakpoint set with monitor decides for itself whether to halt, which GDB sees as a SIGTRAP.
     target = g.read32(counter) + 3
     g.console = ""
@@ -186,6 +192,14 @@ def main():
     g.console = ""
     check(g.ask("qRcmd," + b"backtrace".hex()) == "OK" and g.console.startswith("#0  %08x  count\n" % count) and
           "  main+0x" in g.console, "monitor backtrace: " + " / ".join(g.console.strip().splitlines()))
+    g.console = ""
+    check(g.ask("qRcmd," + b"profile 5".hex()) == "OK" and "with callers" in g.console and
+          re.search(r"Core 0: [0-9.]+ s sampled", g.console) and
+          re.search(r"\n +[0-9.]+% +[0-9.]+% +[0-9.]+  \w+\n", g.console),
+          "monitor profile: " + " / ".join(g.console.strip().splitlines()[:4]))
+    g.console = ""
+    check(g.ask("qRcmd," + b"profile stop".hex()) == "OK" and "Sampling stopped." in g.console and
+          g.ask("qRcmd," + b"profile clear".hex()) == "OK", "monitor profile stop: " + g.console.strip())
     g.console = ""
     check(g.ask("qRcmd," + b"clear count".hex()) == "OK" and "Removed 1 breakpoint." in g.console,
           "monitor clear: " + g.console.strip())

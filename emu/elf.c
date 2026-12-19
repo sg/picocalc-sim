@@ -308,6 +308,9 @@ bool elf_symbols_load(const char *path, elf_symbols_t *out)
         if (next < out->count && out->syms[next].addr - e->addr <= 0x1000)
             e->size = out->syms[next].addr - e->addr;
     }
+    bool func;
+    if (!elf_symbol_find(out, "main", &out->main_at, &out->main_size, &func) || !func)
+        out->main_size = 0;
     return true;
 }
 
@@ -385,6 +388,12 @@ bool elf_function_at(const elf_symbols_t *s, uint32_t addr, uint32_t *start, uin
     *start = e->addr;
     *size = e->size;
     return true;
+}
+
+const char *elf_function_name(const elf_symbols_t *s, uint32_t addr)
+{
+    const struct elf_symbol *e = containing(s, addr & ~1u, true);
+    return e ? s->names + e->name : NULL;
 }
 
 bool elf_frame_entry(const elf_symbols_t *s, uint32_t addr, uint32_t *cie, uint32_t *fde)

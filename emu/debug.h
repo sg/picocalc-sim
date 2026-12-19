@@ -90,6 +90,8 @@ bool debug_register_id(const char *name, int *id);
 //   symbols [<ELF file>] (loads the names the commands use, as debug_load_symbols does)
 //   print <message>      (the message with its values as core 0 has them now)
 //   backtrace|bt [<core>] (the calls that led to where the core stands, with the machine halted)
+//   profile start [calls] [every <microseconds>] | stop | clear | [<functions>] | write <file> |
+//           folded <file> (where the cores spend their time, as emu/profile.h describes)
 // Addresses, conditions and the values a message shows in braces, as {r2} or {r1:s}, are
 // expressions as emu/expr.h describes. A condition runs on to the next of the words above, and a
 // breakpoint's log takes the rest of the line as its message. Returns false with the reason in out;

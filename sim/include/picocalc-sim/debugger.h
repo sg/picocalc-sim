@@ -185,6 +185,28 @@ typedef struct {
 } picocalc_sim_dbg_hit_t;
 int picocalc_sim_dbg_hits(uint64_t after, picocalc_sim_dbg_hit_t *out, int max);
 void picocalc_sim_dbg_clear_hits(void);
+// The profiler, which the profile commands start, stop and clear: how it is taking samples, and
+// how many it has taken on each core while the core ran code, slept waiting for an interrupt, or was
+// held in reset, stalled or locked up. lost counts those with no room left to record in full.
+typedef struct {
+    bool on, calls;
+    uint32_t every_us;
+    uint64_t ran[2], asleep[2], stopped[2], lost;
+} picocalc_sim_dbg_profile_t;
+void picocalc_sim_dbg_profile(picocalc_sim_dbg_profile_t *p);
+// A function, or a 256-byte stretch of code that no name covers, with how many samples found each
+// core in it (self) and in it or anything it had called (total, the same as self unless callers
+// were recorded), and its instruction with the most samples.
+typedef struct {
+    uint32_t addr, size, hot;
+    bool named;
+    uint64_t self[2], total[2];
+    char name[96];
+} picocalc_sim_dbg_profile_row_t;
+// The rows with any samples, those with the most in them first; returns how many, at most max.
+int picocalc_sim_dbg_profile_rows(picocalc_sim_dbg_profile_row_t *out, int max);
+// How many samples found the core at each of n addresses.
+void picocalc_sim_dbg_profile_at(int core, const uint32_t *addrs, int n, uint64_t *out);
 // For the emulated devices, from the machine's thread: what a device stop may fire on. name is the
 // host name the firmware last looked up for ip, or NULL.
 void picocalc_sim_dbg_sd_block(bool write, uint32_t block);

@@ -26,6 +26,8 @@ typedef struct elf_symbols {
     size_t frame_len;
     struct elf_fde *fdes;
     size_t nfdes;
+    // Where main is, with a size of 0 when there is none, kept for the call stack to end at.
+    uint32_t main_at, main_size;
 } elf_symbols_t;
 
 // Returns false, with none kept, for a file that is not an ELF or has no function symbols.
@@ -38,6 +40,8 @@ const char *elf_symbol_at(const elf_symbols_t *s, uint32_t addr, uint32_t *offse
 bool elf_symbol_find(const elf_symbols_t *s, const char *name, uint32_t *addr, uint32_t *size, bool *func);
 // The start and size of the function addr is in; false if none.
 bool elf_function_at(const elf_symbols_t *s, uint32_t addr, uint32_t *start, uint32_t *size);
+// The name of the function addr is in; NULL if none.
+const char *elf_function_name(const elf_symbols_t *s, uint32_t addr);
 // The .debug_frame entry for the code at addr, as where its CIE and its FDE start in s->frame;
 // false if no entry covers addr.
 bool elf_frame_entry(const elf_symbols_t *s, uint32_t addr, uint32_t *cie, uint32_t *fde);

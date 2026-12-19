@@ -461,6 +461,25 @@ was set with, so a breakpoint on a function follows it to wherever the new build
   Double-clicking a value changes it, a register only while the machine is halted. Right-clicking a
   row offers a data watch that halts or logs when the value changes, a graph of its last minute,
   and the value's place in Memory.
+- **Profile**: where the cores spend their time. Start records which instruction each core is
+  running at moments spread over emulated time, a sample every 100 us unless another interval is
+  chosen, until Stop. The moments vary a little around the interval, so that they do not keep step
+  with anything the firmware does on a timer, and the instruction recorded is the one running at
+  that moment, however long it takes. The machine runs exactly as it does without the profiler, a
+  few percent slower, or up to half as slow again with callers every 10 us. Closing the window stops
+  sampling that it started and keeps the samples. The functions are listed by their share of the
+  time sampled on the core shown, with the emulated time that share comes to; clicking a column
+  sorts by it, and clicking a function shows its instruction with the most samples in Code, which
+  shows each instruction's share while there are samples. With callers records the calls that led to
+  each sample too, found as Calls finds them, and adds a column for the time spent in the function
+  or in anything it had called, a function that calls itself counted once. A core asleep in WFI or
+  WFE counts at that instruction, so time spent waiting shows where the firmware waits. An interrupt
+  handler's time is its own, and is not counted for what it interrupted. Code with no names, such as
+  a UF2 with no ELF file or the boot ROM, is listed by address, 256 bytes to a row, and gets its
+  names once Symbols loads them. Save writes the whole list and the instructions with the most
+  samples to a text file. Save callers writes each run of calls and how many samples found it, a
+  line each with the functions joined by semicolons, which flame graph tools such as speedscope and
+  flamegraph.pl read.
 
 #### Breakpoints and stops
 
@@ -541,6 +560,9 @@ off sd-write|sd-read|net-connect|fault|all
 remove N                 enable N|all           disable N|all
 stops                    events [FILE]          symbols [FILE]
 print MESSAGE            backtrace [CORE]
+profile start [calls] [every MICROSECONDS]      profile stop
+profile [FUNCTIONS]      profile write FILE     profile folded FILE
+profile clear
 ```
 
 A condition runs on to the next of those words, and a breakpoint's `log` takes the rest of the line
@@ -553,6 +575,23 @@ written, as when a loader has started an app. `print` gives a message with value
 breakpoint logs it, as core 0 has them now: `print counter {counter}, at {&counter:x}`. `backtrace`,
 or `bt`, lists the calls as the window's Calls does, for core 0 or the core given, while the machine
 is halted.
+
+`profile start` takes samples as the window's Profile tab does, every 100 us of emulated time or
+every so many microseconds, and with `calls` records the callers of each. `profile stop` ends it and
+keeps the samples, which a later `profile start` adds to unless it asks for another interval or for
+callers where there were none, which clears them, as `profile clear` does. `profile` lists each
+core's 20 functions with the most time, or as many as given, `profile write FILE` writes them all
+with each core's 40 instructions that have the most samples, and `profile folded FILE` writes the
+samples with their callers for a flame graph. A headless run can profile a firmware from its first
+instruction:
+
+```
+debug profile start calls
+wait 10000
+debug profile write profile.txt
+debug profile folded profile.folded
+quit
+```
 
 The window and GDB can be attached together. Either one halts and runs both cores, each keeps its
 own breakpoints, and the machine runs again only when the last of them detaches.
@@ -758,10 +797,10 @@ or `byte(x)` the value of an expression, as in `debug set counter = 0` or `debug
 `debug dump FILE [ADDRESS LENGTH]`, which saves what the window shows as text, with that much memory
 as well. The [breakpoint and stop commands](#breakpoints-and-stops) follow `debug` too, as in `debug
 break count if counter == 30`, `debug watch counter 4 write log` or `debug on sd-write`; `debug
-print`, `debug backtrace`, `debug stops`, and `debug events` or `debug symbols` with no file, write
-to the log. Addresses, and the places and values `debug set` takes, are expressions as that section
-describes, so `&counter` is the variable's address and `counter` its value. A command that cannot be
-done is logged with its line number.
+print`, `debug backtrace`, `debug stops`, `debug profile` with no file, and `debug events` or `debug
+symbols` with no file, write to the log. Addresses, and the places and values `debug set` takes, are
+expressions as that section describes, so `&counter` is the variable's address and `counter` its
+value. A command that cannot be done is logged with its line number.
 
 ## How it works
 
@@ -981,7 +1020,7 @@ loader is written again over it.
 `ci/gdb-test.sh` runs it on the Pico 2 and the Pico with the GDB server on, and `ci/gdb-client.py`
 debugs it over the protocol as GDB would: halting on attach and on request, a breakpoint and a step,
 memory and registers through each core, the BKPT, programming flash, a reset that halts in the boot
-ROM, and the names, a breakpoint with a condition and the calls that `monitor` takes.
+ROM, and the names, a breakpoint with a condition, the calls and a profile that `monitor` takes.
 `ci/debugger-test.sh` runs it under a script's `debug` commands instead, as the Debugger window
 would: watching, halting, running on after a halt asked for while halted, a breakpoint and a step,
 breakpoints that translated code must stop at (inside a block, at a return address and at an
@@ -1011,6 +1050,20 @@ that each step changes the calls only as a call, a return or an exception would 
 guessed at, which goes through the linker's veneers and, on the Pico, the instructions that restore
 r8-r11; and again with the call frame information hidden, where only the caller of the function with
 an array sized at run time may be guessed at.
+
+`tests/profile` spends known shares of its time in a few functions: one spins three times as long as
+another, one calls itself five times before it spins, a loop's load takes two clock cycles to the
+one of the add after it, one does little but call another that only returns, a timer interrupt
+takes a twentieth of each millisecond, core 0 sleeps for a while each round, and core 1 spins in a
+function whose caller ends with the call. `ci/profile-test.sh` runs it on the Pico 2 and the Pico
+and checks that with the profiler sampling every 7 us, with and without callers, the machine ends up
+exactly as it does without it, by comparing a dump of the whole machine; has `ci/profile-check.py`
+check each of those shares in a profile taken with callers, that the function that calls itself
+counts its time once, that the handler's time is not counted for `main`, that the time asleep is
+counted at the WFE core 0 sleeps at, that samples at a call or a return have the callers they had
+when the instruction started, and that a call that ends its function still has that function as
+the caller; and checks that sampling goes on through a restart, and that a UF2 with no ELF file is
+profiled by address and gets its names when the ELF file is loaded afterwards.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

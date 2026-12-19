@@ -25,4 +25,12 @@ typedef struct {
 // Reads, without changing anything, the calls that led to where the core stands, innermost first,
 // up to main when the names say where it is, and returns how many frames, at most max.
 int unwind_calls(chip_t *m, int core, unwind_frame_t *out, int max);
+// The same from registers taken earlier with unwind_start, for the profiler, which only learns that
+// an instruction is the one to record once it has run, and one instruction leaves the stack
+// above where its stack pointer was as it found it.
+typedef struct {
+    uint32_t r[16], ipsr, control, psp;
+} unwind_start_t;
+void unwind_start(chip_t *m, int core, unwind_start_t *from);
+int unwind_calls_from(chip_t *m, int core, const unwind_start_t *from, unwind_frame_t *out, int max);
 const char *unwind_exception_name(unsigned exception, char *buf, size_t len);

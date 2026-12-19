@@ -15,6 +15,7 @@
 #include "picocalc-sim/sim.h"
 #include "debug.h"
 #include "elf.h"
+#include "profile.h"
 #include "uf2.h"
 
 // The emulation thread. It runs both cores and the peripheral events in short chunks of emulated
@@ -670,14 +671,23 @@ static void run_chunk(uint64_t target)
     for (int i = 0; i < 2; i++) {
         cpu_t *c = &m->core[i];
         if (c->state == CPU_OFF || c->state == CPU_LOCKUP || c->state == CPU_STALL) {
+            if (profile_on && c->t < target)
+                profile_idle(c, target, false);
             c->t = target;
             continue;
         }
-        if (c->t < target)
-            cpu_run(c, target);
+        if (c->t < target) {
+            if (profile_on)
+                profile_run(c, target);
+            else
+                cpu_run(c, target);
+        }
         // A core halted by the debugger keeps its time, to go on from where it stopped.
-        if (c->state != CPU_RUN && c->state != CPU_HALT && c->t < target)
+        if (c->state != CPU_RUN && c->state != CPU_HALT && c->t < target) {
+            if (profile_on)
+                profile_idle(c, target, c->state == CPU_WFI || c->state == CPU_WFE);
             c->t = target;
+        }
         if (c->t > m->now)
             m->now = c->t;
     }
@@ -763,8 +773,11 @@ static void run_slice(void)
             if (next > m->now) {
                 m->now = next;
                 for (int i = 0; i < 2; i++)
-                    if (m->core[i].t < next)
+                    if (m->core[i].t < next) {
+                        if (profile_on)
+                            profile_idle(&m->core[i], next, m->core[i].state == CPU_WFI || m->core[i].state == CPU_WFE);
                         m->core[i].t = next;
+                    }
             }
             fire_events();
             for (int i = 0; i < 2; i++)

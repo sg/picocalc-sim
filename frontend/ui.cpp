@@ -134,8 +134,11 @@ enum pick_kind {
     PICK_FILES_NEW,
     PICK_FILES_FILL,
     PICK_SYMBOLS,
+    PICK_PROFILE,
+    PICK_PROFILE_FOLDED,
 };
 void debugger_load_symbols(const char *path);
+void debugger_save_profile(const char *path, bool folded);
 void files_open(const char *path);
 void files_add(std::vector<std::string> paths);
 void files_extract_to(const char *host_dir);
@@ -477,6 +480,8 @@ void chose(int kind, const char *path)
     case PICK_FILES_NEW: files_create(path); break;
     case PICK_FILES_FILL: files_fill(path); break;
     case PICK_SYMBOLS: debugger_load_symbols(path); break;
+    case PICK_PROFILE: debugger_save_profile(path, false); break;
+    case PICK_PROFILE_FOLDED: debugger_save_profile(path, true); break;
     }
 }
 
@@ -523,6 +528,8 @@ const char *pick_title(int kind)
     case PICK_FILES_NEW: return "New SD card image";
     case PICK_FILES_FILL: return "Folder whose contents go on the new card";
     case PICK_SYMBOLS: return "The firmware's ELF file, for its names";
+    case PICK_PROFILE: return "Text file to save the profile to";
+    case PICK_PROFILE_FOLDED: return "Text file to save the samples and their callers to";
     }
     return "";
 }
@@ -544,7 +551,7 @@ SDL_Window *dialog_parent(int kind);
 // The file choices made in the Debugger window, whose dialogs and prompts belong to its window.
 bool debugger_pick(int kind)
 {
-    return kind == PICK_SYMBOLS;
+    return kind == PICK_SYMBOLS || kind == PICK_PROFILE || kind == PICK_PROFILE_FOLDED;
 }
 
 void pick(int kind)
@@ -556,6 +563,7 @@ void pick(int kind)
     static const SDL_DialogFileFilter rom2350[] = {{"RP2350 boot ROM", "bin"}, {"All files", "*"}};
     static const SDL_DialogFileFilter flash[] = {{"Flash images", "flash;bin"}, {"All files", "*"}};
     static const SDL_DialogFileFilter elf[] = {{"ELF files", "elf"}, {"All files", "*"}};
+    static const SDL_DialogFileFilter text[] = {{"Text files", "txt"}, {"All files", "*"}};
     void *ud = (void *)(intptr_t)kind;
     SDL_Window *parent = dialog_parent(kind);
     switch (kind) {
@@ -582,6 +590,8 @@ void pick(int kind)
     case PICK_FILES_EXTRACT:
     case PICK_FILES_FILL: SDL_ShowOpenFolderDialog(dialog_done, ud, parent, nullptr, false); break;
     case PICK_SYMBOLS: SDL_ShowOpenFileDialog(dialog_done, ud, parent, elf, 2, nullptr, false); break;
+    case PICK_PROFILE:
+    case PICK_PROFILE_FOLDED: SDL_ShowSaveFileDialog(dialog_done, ud, parent, text, 2, nullptr); break;
     }
 }
 
@@ -2541,9 +2551,20 @@ struct debugger_t {
     std::string setup_firmware, setup_note, setup_why;
     std::vector<std::string> setup_saved;
     bool setup_restore = true, setup_skip = false;
+    // The profiler as last read, how many samples found the core at each instruction in code, and
+    // the Profile tab's rows with how many samples there were when they were read and when.
+    picocalc_sim_dbg_profile_t prof{};
+    std::vector<uint64_t> code_samples;
+    std::vector<picocalc_sim_dbg_profile_row_t> prof_rows;
+    uint64_t prof_count = ~0ull, prof_ns = 0;
+    // The Profile tab's choices for the next start, the text a function's name must hold, and
+    // whether the window started the sampling that is going on, which closing it then stops.
+    bool prof_calls = false, prof_mine = false;
+    int prof_every = 1;
+    std::string prof_filter;
 } dbgw;
 
-enum { TAB_CODE, TAB_MEMORY, TAB_PERIPHERALS, TAB_BREAKPOINTS, TAB_WATCH };
+enum { TAB_CODE, TAB_MEMORY, TAB_PERIPHERALS, TAB_BREAKPOINTS, TAB_WATCH, TAB_PROFILE };
 
 const char *const watch_formats[] = {"Decimal and hex", "Hex", "Decimal", "Signed", "Character", "Float", "String"};
 // The format each of those passes to picocalc_sim_dbg_format; a shows decimal with hex after.
@@ -2560,6 +2581,12 @@ uint32_t debugger_reg(const char *name)
 }
 
 void debugger_setup_sync();
+
+// How many samples the profiler has of a core, whatever the core was doing.
+uint64_t debugger_samples(int core)
+{
+    return dbgw.prof.ran[core] + dbgw.prof.asleep[core] + dbgw.prof.stopped[core];
+}
 
 void debugger_read()
 {
@@ -2582,6 +2609,14 @@ void debugger_read()
         dbgw.code_at = picocalc_sim_dbg_back(dbgw.core, pc, dbgw.code_lines / 3);
     dbgw.code.resize((size_t)dbgw.code_lines);
     picocalc_sim_dbg_disassemble(dbgw.core, dbgw.code_at, dbgw.code_lines, dbgw.code.data());
+    picocalc_sim_dbg_profile(&dbgw.prof);
+    dbgw.code_samples.assign(dbgw.code.size(), 0);
+    if (debugger_samples(dbgw.core)) {
+        std::vector<uint32_t> addrs;
+        for (auto &in : dbgw.code)
+            addrs.push_back(in.addr);
+        picocalc_sim_dbg_profile_at(dbgw.core, addrs.data(), (int)addrs.size(), dbgw.code_samples.data());
+    }
     dbgw.calls.resize(64);
     n = dbgw.st.halted ? picocalc_sim_dbg_calls(dbgw.core, dbgw.calls.data(), 64) : 0;
     dbgw.calls.resize((size_t)n);
@@ -3016,15 +3051,21 @@ void debugger_code()
         dbgw.stale = true;
     }
     uint32_t pc = debugger_reg("pc");
-    if (ImGui::BeginTable("insns", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
+    // With samples from the profiler, each instruction shows its share of the core's time.
+    uint64_t sampled = debugger_samples(dbgw.core);
+    if (ImGui::BeginTable(sampled ? "insns with shares" : "insns", sampled ? 5 : 4,
+                          ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
         ImGui::TableSetupColumn("bp", ImGuiTableColumnFlags_WidthFixed, 2.5f * em);
         ImGui::TableSetupColumn("addr");
         ImGui::TableSetupColumn("raw");
+        if (sampled)
+            ImGui::TableSetupColumn("share", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("100.00%").x);
         ImGui::TableSetupColumn("insn", ImGuiTableColumnFlags_WidthStretch);
         int shown = 0;
         for (auto &in : dbgw.code) {
             if (shown++ >= dbgw.code_lines)
                 break;
+            size_t line_index = (size_t)(&in - dbgw.code.data());
             ImGui::PushID((int)in.addr);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -3106,6 +3147,19 @@ void debugger_code()
                 ImGui::TextDisabled("%04x %04x", in.hw[0], in.hw[1]);
             else
                 ImGui::TextDisabled("%04x     ", in.hw[0]);
+            if (sampled) {
+                ImGui::TableNextColumn();
+                uint64_t n = line_index < dbgw.code_samples.size() ? dbgw.code_samples[line_index] : 0;
+                if (n) {
+                    double share = 100.0 * (double)n / (double)sampled;
+                    if (share >= 0.005)
+                        ImGui::Text("%6.2f%%", share);
+                    else
+                        ImGui::TextDisabled(" <0.01%%");
+                    ImGui::SetItemTooltip("%llu of the %llu samples of core %d found it here", (unsigned long long)n,
+                                          (unsigned long long)sampled, dbgw.core);
+                }
+            }
             ImGui::TableNextColumn();
             std::string text = in.text;
             std::replace(text.begin(), text.end(), '\t', ' ');
@@ -3863,6 +3917,174 @@ void debugger_watch()
          "value to change it; right-click a row to halt or log when it changes, or to graph it.");
 }
 
+void debugger_save_profile(const char *path, bool folded)
+{
+    char out[4096 + 64];
+    if (picocalc_sim_dbg_command((std::string(folded ? "profile folded " : "profile write ") + path).c_str(), out,
+                                 sizeof(out)))
+        dbgw.message.clear();
+    else
+        dbgw.message = out;
+}
+
+void debugger_profile()
+{
+    float em = ImGui::GetFontSize();
+    const picocalc_sim_dbg_profile_t &p = dbgw.prof;
+    static const int every[] = {10, 100, 1000};
+    static const char *const every_names[] = {"every 10 us", "every 100 us", "every 1 ms"};
+    if (ImGui::Button(p.on ? "Stop" : "Start")) {
+        if (p.on)
+            debugger_stop_command("profile stop");
+        else
+            dbgw.prof_mine = debugger_stop_command("profile start%s every %d", dbgw.prof_calls ? " calls" : "",
+                                                   every[dbgw.prof_every]);
+        dbgw.prof_count = ~0ull;
+    }
+    tip("Records which instruction each core is running at moments spread over emulated time, until it is stopped. "
+        "The machine runs just as it does without it, a little slower");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(p.on);
+    ImGui::Checkbox("With callers", &dbgw.prof_calls);
+    tip("Records the calls that led to each instruction as well, so that a function's time can take in what it "
+        "called. Starting with a different choice from the samples already taken clears them");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::CalcTextSize(every_names[1]).x + ImGui::GetFrameHeight() +
+                            2 * ImGui::GetStyle().FramePadding.x);
+    ImGui::Combo("##every", &dbgw.prof_every, every_names, IM_ARRAYSIZE(every_names));
+    tip("The emulated time from one sample to the next, which varies a little around this so as not to keep step "
+        "with the firmware's own timers");
+    ImGui::EndDisabled();
+    uint64_t all = debugger_samples(0) + debugger_samples(1), core_all = debugger_samples(dbgw.core);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!all);
+    if (ImGui::Button("Clear")) {
+        debugger_stop_command("profile clear");
+        dbgw.prof_count = ~0ull;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save..."))
+        pick(PICK_PROFILE);
+    tip("Writes every function's share for each core and the instructions with the most samples to a text file");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!p.calls);
+    if (ImGui::Button("Save callers..."))
+        pick(PICK_PROFILE_FOLDED);
+    tip("Writes each run of calls that the samples found and how many found it to a text file, a line each with "
+        "the functions joined by semicolons, as flame graph tools read them. Needs samples taken with callers");
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(14 * em);
+    ImGui::InputTextWithHint("##filter", "function name", &dbgw.prof_filter);
+
+    // Making the rows holds the machine up for a moment, so they are read again at most once a second.
+    uint64_t now = picocalc_sim_mono_ns();
+    if (all != dbgw.prof_count && (dbgw.prof_count == ~0ull || now - dbgw.prof_ns > 1000000000ull)) {
+        dbgw.prof_rows.resize(all ? 8192 : 0);
+        if (all)
+            dbgw.prof_rows.resize((size_t)picocalc_sim_dbg_profile_rows(dbgw.prof_rows.data(), 8192));
+        dbgw.prof_count = all;
+        dbgw.prof_ns = now;
+    }
+    if (!all) {
+        note(p.on ? "No samples yet: the machine is not running."
+                  : "Start records where each core is at moments spread over emulated time. The functions are then listed "
+                    "here by their share of the time of the core shown, and Code shows each instruction's share.");
+        return;
+    }
+    double seconds = (double)core_all * p.every_us / 1e6;
+    if (!core_all) {
+        ImGui::Text("Core %d: no samples.", dbgw.core);
+    } else {
+        std::string held;
+        if (p.stopped[dbgw.core]) {
+            char text[48];
+            snprintf(text, sizeof(text), ", %.1f%% held stopped", 100.0 * (double)p.stopped[dbgw.core] / (double)core_all);
+            held = text;
+        }
+        ImGui::Text("Core %d: %.3f s sampled%s: %.1f%% running code, %.1f%% asleep%s.", dbgw.core, seconds,
+                    p.on ? " so far" : "", 100.0 * (double)p.ran[dbgw.core] / (double)core_all,
+                    100.0 * (double)p.asleep[dbgw.core] / (double)core_all, held.c_str());
+    }
+    if (p.lost) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%llu samples not kept in full.", (unsigned long long)p.lost);
+        tip("There was no room to record more places or callers. Clear the samples to start again");
+    }
+
+    int core = dbgw.core;
+    std::vector<const picocalc_sim_dbg_profile_row_t *> rows;
+    for (auto &r : dbgw.prof_rows)
+        if ((r.self[core] || r.total[core]) &&
+            (dbgw.prof_filter.empty() || strstr(r.name, dbgw.prof_filter.c_str())))
+            rows.push_back(&r);
+    enum { COL_SELF, COL_TOTAL, COL_TIME, COL_NAME };
+    float below = ImGui::GetTextLineHeightWithSpacing() * 2.2f;
+    if (ImGui::BeginTable(p.calls ? "profile with calls" : "profile", p.calls ? 4 : 3,
+                          ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+                              ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersOuter,
+                          ImVec2(0, std::max(6 * em, ImGui::GetContentRegionAvail().y - below)))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGuiTableColumnFlags down = ImGuiTableColumnFlags_PreferSortDescending;
+        ImGui::TableSetupColumn("In it", down | ImGuiTableColumnFlags_DefaultSort, 0, COL_SELF);
+        if (p.calls)
+            ImGui::TableSetupColumn("With calls", down, 0, COL_TOTAL);
+        ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_NoSort, 0, COL_TIME);
+        ImGui::TableSetupColumn("Function", ImGuiTableColumnFlags_WidthStretch, 0, COL_NAME);
+        ImGui::TableHeadersRow();
+        if (ImGuiTableSortSpecs *specs = ImGui::TableGetSortSpecs(); specs && specs->SpecsCount) {
+            int by = (int)specs->Specs[0].ColumnUserID;
+            bool up = specs->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
+            std::stable_sort(rows.begin(), rows.end(), [&](auto *a, auto *b) {
+                if (up)
+                    std::swap(a, b);
+                if (by == COL_NAME)
+                    return a->named != b->named ? a->named : a->named ? strcmp(a->name, b->name) > 0 : a->addr > b->addr;
+                return by == COL_TOTAL ? a->total[core] > b->total[core] : a->self[core] > b->self[core];
+            });
+        }
+        ImGuiListClipper clipper;
+        clipper.Begin((int)rows.size());
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) {
+                const picocalc_sim_dbg_profile_row_t &r = *rows[(size_t)i];
+                ImGui::PushID(i);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                if (ImGui::Selectable("##row", false, ImGuiSelectableFlags_SpanAllColumns))
+                    debugger_show_code(r.hot);
+                ImGui::SetItemTooltip("%08x, %u bytes. Click to show its instruction with the most samples, at %08x",
+                                      r.addr, r.size, r.hot);
+                ImGui::SameLine(0, 0);
+                ImGui::Text("%6.2f%%", 100.0 * (double)r.self[core] / (double)core_all);
+                if (p.calls) {
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%6.2f%%", 100.0 * (double)r.total[core] / (double)core_all);
+                }
+                ImGui::TableNextColumn();
+                ImGui::Text("%9.1f ms", (double)r.self[core] * p.every_us / 1e3);
+                ImGui::TableNextColumn();
+                if (r.named)
+                    ImGui::TextUnformatted(r.name);
+                else
+                    ImGui::TextDisabled("%s", r.name);
+                ImGui::PopID();
+            }
+        if (rows.empty() && core_all && !dbgw.prof_filter.empty()) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(p.calls ? 3 : 2);
+            ImGui::TextDisabled("Nothing sampled on this core has \"%s\" in its name.", dbgw.prof_filter.c_str());
+        }
+        ImGui::EndTable();
+    }
+    note(p.calls ? "Shares of the time sampled on the core shown: found in the function itself, and in it or anything "
+                   "it had called. A core that is asleep counts where it sleeps, and an interrupt handler's time is "
+                   "not counted for what it interrupted."
+                 : "Shares of the time sampled on the core shown. A core that is asleep counts where it sleeps. Code "
+                   "with no names is listed by address, 256 bytes to a row.");
+}
+
 void debugger_contents()
 {
     if (dbgw.stale || picocalc_sim_mono_ns() - dbgw.read_ns > 100000000ull)
@@ -3896,6 +4118,10 @@ void debugger_contents()
             debugger_watch();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Profile", nullptr, flags(TAB_PROFILE))) {
+            debugger_profile();
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
 }
@@ -3904,6 +4130,9 @@ void debugger_contents()
 void debugger_closed()
 {
     picocalc_sim_dbg_detach();
+    if (dbgw.prof_mine)
+        debugger_stop_command("profile stop");
+    dbgw.prof_mine = false;
     dbgw.before.clear();
     dbgw.setup_restore = true;
     dbgw.setup_note.clear();

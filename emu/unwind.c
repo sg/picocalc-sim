@@ -657,21 +657,35 @@ static bool lr_returns_from(cpu_t *c, uint32_t pc, uint32_t lr, bool *pushed)
     return lr > pc || (bl && lr <= to && to <= pc);
 }
 
+void unwind_start(chip_t *m, int core, unwind_start_t *from)
+{
+    const cpu_t *c = &m->core[core];
+    memcpy(from->r, c->r, sizeof(from->r));
+    from->ipsr = c->ipsr;
+    from->control = c->ns ? c->control_ns : c->control;
+    from->psp = c->ns ? c->psp_ns : c->psp;
+}
+
 int unwind_calls(chip_t *m, int core, unwind_frame_t *out, int max)
+{
+    if (!m || core < 0 || core > 1 || max <= 0)
+        return 0;
+    unwind_start_t from;
+    unwind_start(m, core, &from);
+    return unwind_calls_from(m, core, &from, out, max);
+}
+
+int unwind_calls_from(chip_t *m, int core, const unwind_start_t *from, unwind_frame_t *out, int max)
 {
     if (!m || core < 0 || core > 1 || max <= 0)
         return 0;
     cpu_t *c = &m->core[core];
     const elf_symbols_t *s = m->symbols;
-    uint32_t main_at = 0, main_size = 0;
-    bool func;
-    if (!elf_symbol_find(s, "main", &main_at, &main_size, &func) || !func)
-        main_size = 0;
+    uint32_t main_at = s ? s->main_at : 0, main_size = s ? s->main_size : 0;
     regs_t rs = {.known = 0xffff};
-    memcpy(rs.r, c->r, sizeof(rs.r));
-    unsigned exception = c->ipsr & 0x1ff;
-    uint32_t control = c->ns ? c->control_ns : c->control;
-    uint32_t psp = exception == 0 && (control & 2) ? c->r[13] : c->ns ? c->psp_ns : c->psp;
+    memcpy(rs.r, from->r, sizeof(rs.r));
+    unsigned exception = from->ipsr & 0x1ff;
+    uint32_t psp = exception == 0 && (from->control & 2) ? from->r[13] : from->psp;
     bool exact = true;
     uint8_t how = UNWIND_REGS;
     int n = 0;
