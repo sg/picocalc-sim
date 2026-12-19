@@ -541,6 +541,12 @@ bool files_pick(int kind)
 
 SDL_Window *dialog_parent(int kind);
 
+// The file choices made in the Debugger window, whose dialogs and prompts belong to its window.
+bool debugger_pick(int kind)
+{
+    return kind == PICK_SYMBOLS;
+}
+
 void pick(int kind)
 {
     static const SDL_DialogFileFilter uf2[] = {{"UF2 or ELF firmware", "uf2;elf"}, {"All files", "*"}};
@@ -3862,6 +3868,8 @@ void debugger_contents()
     if (dbgw.stale || picocalc_sim_mono_ns() - dbgw.read_ns > 100000000ull)
         debugger_read();
     debugger_toolbar();
+    if (debugger_pick(prompt_kind))
+        path_popup();
     if (!dbgw.st.ready)
         return;
     if (ImGui::BeginTabBar("debugger")) {
@@ -4115,7 +4123,7 @@ SDL_Window *dialog_parent(int kind)
 {
     for (auto &t : tools)
         if (t.win && ((t.shown == &show_settings && settings_pick(kind)) || (t.shown == &show_files && files_pick(kind)) ||
-                      (t.shown == &show_debugger && kind == PICK_SYMBOLS)))
+                      (t.shown == &show_debugger && debugger_pick(kind))))
             return t.win;
     return window;
 }
