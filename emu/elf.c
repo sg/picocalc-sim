@@ -13,6 +13,9 @@
 struct elf_symbol {
     uint32_t addr, size, name;
     bool func;
+    // Which of the names at one address to prefer, highest first: one with its own size, then a
+    // global, then a weak one.
+    uint8_t rank;
 };
 
 static bool read_at(FILE *f, uint32_t off, void *buf, size_t len)
@@ -163,10 +166,16 @@ bool elf_load(const char *path, uf2_file_t *out, char *err, size_t errlen)
     return true;
 }
 
+// Lookups go back from the end of the names at an address, so the preferred one sorts last; the
+// name's offset settles the rest, so that the choice is the same whatever the C library's qsort.
 static int by_symbol_addr(const void *a, const void *b)
 {
-    uint32_t x = ((const struct elf_symbol *)a)->addr, y = ((const struct elf_symbol *)b)->addr;
-    return x < y ? -1 : x > y;
+    const struct elf_symbol *x = a, *y = b;
+    if (x->addr != y->addr)
+        return x->addr < y->addr ? -1 : 1;
+    if (x->rank != y->rank)
+        return x->rank < y->rank ? -1 : 1;
+    return x->name < y->name ? -1 : x->name > y->name;
 }
 
 bool elf_symbols_load(const char *path, elf_symbols_t *out)
@@ -199,15 +208,19 @@ bool elf_symbols_load(const char *path, elf_symbols_t *out)
         for (uint32_t e = 0; out->syms && e + 16 <= size; e += 16) {
             const uint8_t *s = table + e;
             uint32_t name = rd32le(s), value = rd32le(s + 4), sz = rd32le(s + 8);
-            unsigned type = s[12] & 0xf;
-            if ((type != STT_FUNC && type != STT_OBJECT) || !sz || name >= strsize || !rd16le(s + 14))
+            unsigned type = s[12] & 0xf, bind = s[12] >> 4;
+            // Functions written in assembly, as the SDK's exception handlers and float routines are,
+            // often have no size.
+            if ((type != STT_FUNC && type != STT_OBJECT) || (!sz && type != STT_FUNC) || name >= strsize ||
+                !rd16le(s + 14))
                 continue;
             // Thumb functions have bit 0 set in their address.
             if (type == STT_FUNC) {
                 value &= ~1u;
                 out->functions++;
             }
-            out->syms[out->count++] = (struct elf_symbol){value, sz, name, type == STT_FUNC};
+            uint8_t rank = (uint8_t)((sz ? 4 : 0) + (bind == 1 ? 2 : bind == 2 ? 1 : 0));
+            out->syms[out->count++] = (struct elf_symbol){value, sz, name, type == STT_FUNC, rank};
         }
         free(table);
         break;
@@ -218,6 +231,19 @@ bool elf_symbols_load(const char *path, elf_symbols_t *out)
         return false;
     }
     qsort(out->syms, out->count, sizeof(struct elf_symbol), by_symbol_addr);
+    // A function with no size runs to the next name, as GDB takes it, but not across a gap so long
+    // that it more likely holds something else.
+    for (size_t i = 0, next = 0; i < out->count; i++) {
+        struct elf_symbol *e = &out->syms[i];
+        if (e->size)
+            continue;
+        if (next <= i)
+            next = i + 1;
+        while (next < out->count && out->syms[next].addr == e->addr)
+            next++;
+        if (next < out->count && out->syms[next].addr - e->addr <= 0x1000)
+            e->size = out->syms[next].addr - e->addr;
+    }
     return true;
 }
 

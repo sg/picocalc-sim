@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs tests/calls' build under the script's debug commands, and fails unless stepping over the call
 # by which down() recurses stops after that call in the same frame, rather than where a deeper call
-# returns to the same instruction first.
+# returns to the same instruction first, and unless a breakpoint on isr_hardfault, which the ELF file
+# gives no size, stops the fault there under that name.
 #   ci/calls-test.sh PICOCALC_SIM pico2|pico ELF
 # PICOCALC_SIM_ROM, if set, is the RP2040 boot ROM for the Pico build.
 set -u
@@ -53,5 +54,15 @@ at=$(pc_of at.txt)
 over=$(pc_of over.txt)
 check "stepping over the recursive call at $at stopped at $over with sp $(sp_of over.txt), where it was $(sp_of at.txt) at the call" \
     '[ -n "$at" ] && [ "$over" = "$(printf %08x $((0x$at + 4)))" ] && [ "$(sp_of over.txt)" = "$(sp_of at.txt)" ]'
+
+cat >"$work/label.pcs" <<EOF
+debug break isr_hardfault
+debug wait 5000
+debug dump $work/label.txt
+quit 0
+EOF
+run label.pcs
+check "the fault stopped at isr_hardfault by that name: $(core0 label.txt | head -n 1)" \
+    'core0 label.txt | head -n 1 | grep -q "at [0-9a-f]\{8\} (isr_hardfault)$"'
 
 [ -z "$fail" ]
