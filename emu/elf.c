@@ -219,7 +219,10 @@ static void load_frames(FILE *f, const uint8_t h[52], elf_symbols_t *out)
             uint32_t len = rd32le(out->frame + at), id = rd32le(out->frame + at + 4);
             if (len == 0xffffffffu || len < 12 || len > size - at - 4)
                 break;
-            if (id != 0xffffffffu && id <= size - 4) {
+            uint32_t start = rd32le(out->frame + at + 8) & ~1u, range = rd32le(out->frame + at + 12);
+            // The linker leaves the entry of a function it discarded at address 0, where it would
+            // be taken for the boot ROM's code.
+            if (id != 0xffffffffu && id <= size - 4 && start) {
                 if (out->nfdes == cap) {
                     struct elf_fde *more = realloc(out->fdes, (cap ? cap * 2 : 256) * sizeof(*out->fdes));
                     if (!more)
@@ -227,7 +230,6 @@ static void load_frames(FILE *f, const uint8_t h[52], elf_symbols_t *out)
                     out->fdes = more;
                     cap = cap ? cap * 2 : 256;
                 }
-                uint32_t start = rd32le(out->frame + at + 8) & ~1u, range = rd32le(out->frame + at + 12);
                 out->fdes[out->nfdes++] = (struct elf_fde){start, start + range, id, at};
             }
             at += len + 4;

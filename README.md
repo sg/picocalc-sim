@@ -434,10 +434,12 @@ was set with, so a breakpoint on a function follows it to wherever the new build
   shown, even one that recurses and comes back to the same instruction deeper down first. Under the
   registers, while the machine is halted, Calls lists the calls that led to the pc, innermost first,
   down to `main`. They are found from each function's instructions and the ELF file's call frame
-  information or, with no names, guessed from return addresses on the stack, which are shown greyed
-  with a question mark. A line marks where an exception interrupted the call below it. Clicking a
-  call shows its code, with the instruction it returns to marked. Step out runs until the function
-  the core is in returns to its caller, in the caller's frame.
+  information or, in code with no names such as a UF2 with no ELF file or the boot ROM, guessed from
+  return addresses on the stack, which are shown greyed with a question mark. A line marks where an
+  exception interrupted the call below it. Clicking a call shows its code, with the instruction it
+  returns to marked. Step out runs until the function the core is in returns to its caller, in the
+  caller's frame. Where the callers are guessed at, it runs to the first of them, which is not
+  always where the function returns.
 - **Memory**: 16 bytes a line as the selected core sees it, its SIO and PPB included. Reading
   memory here changes nothing in the machine: a peripheral register whose read would take something
   from it, such as a FIFO or a spinlock, shows as ?? instead. Clicking a byte changes it, except in
@@ -991,17 +993,24 @@ address, a fault stop, breakpoints with a condition, a logged message, `after`, 
 stop set again as it was when the names are loaded again. Given an FTP server UF2 for a WiFi board
 as well, it checks SD card stops and a network connect stop.
 
-`tests/calls` makes calls that nest, recurse, take a large stack frame or one sized at run time and
-run in an interrupt and on core 1, then faults. `ci/calls-test.sh` runs it on the Pico 2 and the
-Pico and checks that Step over a call that recurses stops after it in the same frame, and that a
+`tests/calls` makes calls that nest, recurse, take a large stack frame or one sized at run time,
+save r8-r11, return through r12 and go through the C library's hand-written `strcmp`, and that run
+in an interrupt and on core 1, then faults. `ci/calls-test.sh` runs it on the Pico 2 and the Pico
+and checks that Step over a call that recurses stops after it in the same frame, and that a
 breakpoint on `isr_hardfault`, which the ELF file gives no size, stops there by that name. It checks
 that the calls are found from the call frame information, from prologues alone with that information
 hidden or damaged so that its entries lead out of the section, and from the stack alone with the UF2
 and no ELF file; that Step out stops in each caller, also when deeper calls return to the same
-instruction first, from an epilogue the call frame information leaves out, and from the stack alone
-partway through a function after a call it made has returned; that the calls run on through a frame
-pointer, an interrupt and the fault to `main`; and that core 1's calls end at the boot ROM code that
-started it, also when they are found from its stack alone.
+instruction first, from an epilogue the call frame information leaves out, from a function that
+returns through r12 after it has popped what it pushed, and from the stack alone partway through a
+function after a call it made has returned; that the calls run on through a frame pointer, an
+interrupt and the fault to `main`; and that core 1's calls end at the boot ROM code that started it,
+also when they are found from its stack alone. It then steps one instruction at a time through
+`main`'s calls, the interrupt, core 1's function and the fault, and has `ci/calls-steps.py` check
+that each step changes the calls only as a call, a return or an exception would and that none is
+guessed at, which goes through the linker's veneers and, on the Pico, the instructions that restore
+r8-r11; and again with the call frame information hidden, where only the caller of the function with
+an array sized at run time may be guessed at.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

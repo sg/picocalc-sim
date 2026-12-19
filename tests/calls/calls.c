@@ -1,7 +1,8 @@
-// Calls that nest, recurse, use a large stack frame or one sized at run time and run inside an
-// interrupt and on core 1, then a fault, for a debugger's call stack, Step out and Step over to work
-// through.
+// Calls that nest, recurse, use a large stack frame or one sized at run time, save r8-r11, return
+// through r12 and go through the C library's hand-written strcmp, and that run inside an interrupt
+// and on core 1, then a fault, for a debugger's call stack, Step out and Step over to work through.
 #include <stdio.h>
+#include <string.h>
 
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
@@ -42,6 +43,27 @@ uint32_t __attribute__((noinline)) on_the_stack(uint32_t n)
     return leaf(buf[n - 1]) + buf[0];
 }
 
+// Thumb-1 code saves r8-r11 through the low registers, and restores them between two POPs.
+uint32_t __attribute__((noinline)) high_registers(uint32_t n)
+{
+    __asm volatile("" ::: "r8", "r9", "r10", "r11");
+    return leaf(n) + 1;
+}
+
+// Keeps its return address in r12 and returns through it, as the SDK's hand-written float routines
+// for the RP2040 do around their calls into the boot ROM; leaf() leaves r12 alone.
+uint32_t __attribute__((naked, noinline)) by_ip(uint32_t n)
+{
+    __asm volatile("mov ip, lr\n"
+                   "push {r0, r1}\n"
+                   "bl leaf\n"
+                   "pop {r1, r2}\n"
+                   "add r0, r1\n"
+                   "bx ip\n");
+}
+
+const char *volatile words[2] = {"calls", "called"};
+
 void __attribute__((noinline)) in_irq(void)
 {
     sink += leaf(7);
@@ -80,6 +102,9 @@ int main(void)
     sink = down(3);
     sink += frame_hog(5);
     sink += on_the_stack(23);
+    sink += high_registers(1);
+    sink += by_ip(2);
+    sink += (uint32_t)strcmp(words[0], words[1]);
     add_alarm_in_us(200, alarm_fired, NULL, true);
     while (!irq_done)
         tight_loop_contents();

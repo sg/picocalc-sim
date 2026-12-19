@@ -335,6 +335,13 @@ static bool cfi_row(const elf_symbols_t *s, uint32_t addr, row_t *row)
     const uint8_t *fde = s->frame + fde_at, *end = fde + 4 + le32(fde);
     if (end > s->frame + s->frame_len || end < fde + 16)
         return false;
+    // Hand-written code is often marked only with where it starts and ends, which says nothing of
+    // what it pushes, so its instructions are gone by instead.
+    bool rules = false;
+    for (const uint8_t *p = fde + 16; p < end; p++)
+        rules |= *p != 0;
+    if (!rules)
+        return false;
     memset(row, 0, sizeof(*row));
     row->cfa_reg = 13;
     uint32_t loc = le32(fde + 8) & ~1u;
@@ -398,12 +405,23 @@ static bool prologue_row(cpu_t *c, const elf_symbols_t *s, uint32_t addr, uint32
             take = ((hw1 >> 10) & 1u) << 11 | ((hw2 >> 12) & 7u) << 8 | (hw2 & 0xffu);
         else if (wide && (hw1 & 0xffbf) == 0xed2d && (hw2 & 0x0e00) == 0x0a00)
             take = (hw2 & 0xffu) << 2;
+        // Hand-written code may keep its return address in another register instead of pushing it.
+        if (!wide && (hw1 & 0xff78) == 0x4670 && row->rule[14].kind == R_SAME) {
+            unsigned rd = (hw1 & 7) | (hw1 >> 4 & 8);
+            if (rd != 13 && rd != 15)
+                row->rule[14] = (rule_t){R_REG, (int32_t)rd};
+        }
         if (list) {
             off += 4 * __builtin_popcount(list);
             int slot = 0;
+            // A register's first save holds the caller's value: Thumb-1 code pushes r8-r11 a second
+            // time through registers it has already saved.
             for (int r = 0; r < 16; r++)
-                if (list >> r & 1)
-                    row->rule[r] = (rule_t){R_OFFSET, -off + 4 * slot++};
+                if (list >> r & 1) {
+                    if (row->rule[r].kind == R_SAME)
+                        row->rule[r] = (rule_t){R_OFFSET, -off + 4 * slot};
+                    slot++;
+                }
         }
         off += (int32_t)take;
     }
@@ -411,18 +429,42 @@ static bool prologue_row(cpu_t *c, const elf_symbols_t *s, uint32_t addr, uint32
     return true;
 }
 
+// Whether a 16-bit instruction changes only r0-r7, the flags or memory, or is a conditional branch,
+// which is followed as if not taken, or an IT, whose instructions are followed as if they all ran:
+// either way leads to a return of the same function with the same stack given back.
+static bool low_only(uint16_t hw)
+{
+    unsigned top = hw >> 8;
+    if (top < 0x44 || top == 0x45 || (top >= 0x48 && top < 0xb0) || (top >= 0xc0 && top < 0xde))
+        return true;
+    if (top == 0x44)
+        return !(hw & 0x80);
+    return top == 0xb1 || top == 0xb2 || top == 0xb3 || top == 0xb6 || top == 0xb9 || top == 0xba || top == 0xbb ||
+           top == 0xbf;
+}
+
 // The caller's registers by following the instructions from pc to the function's return, when they
 // only restore registers and give back stack on the way: GCC's call frame information leaves out
 // Thumb-1 epilogues and the last one of a Thumb-2 function.
-static int epilogue(cpu_t *c, const elf_symbols_t *s, uint32_t pc, const regs_t *rs, regs_t *out, uint32_t *ra)
+static int epilogue(cpu_t *c, const elf_symbols_t *s, uint32_t pc, const regs_t *rs, regs_t *out, uint32_t *ra,
+                    bool lax)
 {
     if (!(rs->known >> 13 & 1))
         return STEP_FAIL;
     uint32_t start = 0, size = 0;
     bool named = elf_function_at(s, pc, &start, &size);
+    // With lax, for a named function with no frame information of its own, instructions that leave
+    // the stack pointer alone are passed over as well and calls are taken to have returned.
+    if (lax && !named)
+        return STEP_FAIL;
     regs_t r = *rs;
-    for (int steps = 0; steps < 16; steps++) {
+    // Low registers that instructions passed over may have changed, which cannot be used on the
+    // way, though those of r4-r7 that the function does not restore still hold the caller's values.
+    uint32_t dirty = 0;
+    for (int steps = 0; steps < (lax ? 256 : 16); steps++) {
         uint16_t hw1 = 0, hw2 = 0;
+        if (lax && pc - start >= size)
+            return STEP_FAIL;
         if (!rd16(c, pc, &hw1))
             return STEP_FAIL;
         bool wide = (hw1 >> 11) >= 0x1d;
@@ -444,17 +486,36 @@ static int epilogue(cpu_t *c, const elf_symbols_t *s, uint32_t pc, const regs_t 
             list = hw2;
         else if (wide && hw1 == 0xf85d && (hw2 & 0x0fff) == 0x0b04 && (hw2 >> 12) != 13)
             list = 1u << (hw2 >> 12);
-        else if (!wide && (hw1 & 0xff87) == 0x4685) {
-            // MOV sp, Rm, as a function with a frame pointer gives back what it took at run time.
-            unsigned rm = (hw1 >> 3) & 0xf;
-            if (rm == 13 || rm == 15 || !(r.known >> rm & 1))
+        else if (!wide && (hw1 & 0xff00) == 0x4600) {
+            // MOV: a function with a frame pointer gives back what it took at run time with MOV sp,
+            // and a Thumb-1 function restores r8-r11 through the low registers it pops them into.
+            unsigned rd = (hw1 & 7) | (hw1 >> 4 & 8), rm = (hw1 >> 3) & 0xf;
+            bool known = (r.known & ~dirty) >> rm & 1;
+            if (rd == 15 || rm == 15 || (rd == 13 && !known))
                 return STEP_FAIL;
-            r.r[13] = r.r[rm];
+            r.r[rd] = r.r[rm];
+            r.known = known ? r.known | 1u << rd : r.known & ~(1u << rd);
+            dirty &= ~(1u << rd);
             pc += 2;
             continue;
         } else if (!wide && hw1 == 0x4770)
             ret = true;
-        else if ((!wide && (hw1 & 0xf800) == 0xe000) || (wide && (hw1 & 0xf800) == 0xf000 && (hw2 & 0xd000) == 0x9000)) {
+        else if (!wide && (hw1 & 0xff87) == 0x4700) {
+            unsigned rm = (hw1 >> 3) & 0xf;
+            uint32_t fstart, fsize;
+            if (rm == 13 || rm == 15 || !((r.known & ~dirty) >> rm & 1))
+                return STEP_FAIL;
+            r.known &= ~(dirty & 0xfu);
+            // BX through another register returns to the address hand-written code moved from LR or
+            // popped into it, unless it goes to a function's start, as a veneer's tail call does.
+            bool entry = elf_function_at(s, r.r[rm], &fstart, &fsize) && fstart == (r.r[rm] & ~1u);
+            if (!entry && plausible(c, r.r[rm])) {
+                *ra = r.r[rm];
+                *out = r;
+                return STEP_OK;
+            }
+            ret = true;
+        } else if ((!wide && (hw1 & 0xf800) == 0xe000) || (wide && (hw1 & 0xf800) == 0xf000 && (hw2 & 0xd000) == 0x9000)) {
             uint32_t to = wide ? branch_target(pc, hw1, hw2) : pc + 4 + (uint32_t)((int32_t)((uint32_t)hw1 << 21) >> 20);
             uint32_t fstart, fsize;
             // A branch to the start of another function is a tail call, which returns where LR says.
@@ -464,12 +525,30 @@ static int epilogue(cpu_t *c, const elf_symbols_t *s, uint32_t pc, const regs_t 
                 pc = to;
                 continue;
             }
+        } else if (lax && !wide && (hw1 & 0xff80) == 0xb080) {
+            r.r[13] -= (hw1 & 0x7fu) << 2;
+            pc += 2;
+            continue;
+        } else if (lax && (wide ? (hw1 & 0xf800) == 0xf000 && (hw2 & 0xd000) == 0xd000 : (hw1 & 0xff87) == 0x4780)) {
+            uint32_t offset;
+            const char *callee = wide ? elf_symbol_at(s, branch_target(pc, hw1, hw2), &offset) : NULL;
+            // A Thumb-1 switch calls a helper that takes the table of offsets after the call.
+            if (callee && !strncmp(callee, "__gnu_thumb1_case", 17))
+                return STEP_FAIL;
+            r.known &= ~0x500fu;
+            pc += wide ? 4 : 2;
+            continue;
+        } else if (lax && !wide && low_only(hw1)) {
+            dirty |= 0xff;
+            pc += 2;
+            continue;
         } else {
             return STEP_FAIL;
         }
         if (ret) {
             if (!(r.known >> 14 & 1))
                 return STEP_FAIL;
+            r.known &= ~(dirty & 0xfu);
             *ra = r.r[14];
             *out = r;
             return STEP_OK;
@@ -479,10 +558,12 @@ static int epilogue(cpu_t *c, const elf_symbols_t *s, uint32_t pc, const regs_t 
                 if (!rd32(c, r.r[13], &r.r[i]))
                     return STEP_FAIL;
                 r.known |= 1u << i;
+                dirty &= ~(1u << i);
                 r.r[13] += 4;
             }
         r.r[13] += give;
         if (list >> 15 & 1) {
+            r.known &= ~(dirty & 0xfu);
             *ra = r.r[15];
             *out = r;
             return STEP_OK;
@@ -605,7 +686,7 @@ int unwind_calls(chip_t *m, int core, unwind_frame_t *out, int max)
         uint8_t next = UNWIND_CODE;
         regs_t caller;
         uint32_t ra = 0;
-        int step = epilogue(c, s, pc, &rs, &caller, &ra);
+        int step = epilogue(c, s, pc, &rs, &caller, &ra, false);
         if (step == STEP_OK && !plausible(c, ra))
             step = STEP_FAIL;
         if (step == STEP_FAIL && cfi_row(s, addr, &row)) {
@@ -614,10 +695,23 @@ int unwind_calls(chip_t *m, int core, unwind_frame_t *out, int max)
             if (step == STEP_OK && !plausible(c, ra))
                 step = STEP_FAIL;
         }
+        if (step == STEP_FAIL) {
+            next = UNWIND_CODE;
+            step = epilogue(c, s, pc, &rs, &caller, &ra, true);
+            if (step == STEP_OK && !plausible(c, ra))
+                step = STEP_FAIL;
+        }
         if (step == STEP_FAIL && prologue_row(c, s, addr, pc, &row)) {
             next = UNWIND_CODE;
             step = apply(c, &row, &rs, &caller, &ra);
             if (step == STEP_OK && !plausible(c, ra))
+                step = STEP_FAIL;
+            // LR that returns into this function before pc is left from a call the function made,
+            // by hand-written code that keeps its own return address somewhere the prologue does
+            // not show.
+            uint32_t start, size;
+            if (step == STEP_OK && row.rule[14].kind == R_SAME && elf_function_at(s, pc, &start, &size) &&
+                (ra & ~1u) - start < size && (ra & ~1u) <= pc)
                 step = STEP_FAIL;
         }
         // An exception handler with no names to go by that has not yet pushed anything.
@@ -639,8 +733,9 @@ int unwind_calls(chip_t *m, int core, unwind_frame_t *out, int max)
             if (!code_addr(ra & ~1u) || caller.r[13] < rs.r[13] || (caller.r[13] == rs.r[13] && (ra & ~1u) == pc))
                 break;
             caller.r[15] = ra & ~1u;
-            // The call itself overwrote the caller's own LR.
-            caller.known &= ~(1u << 14);
+            // The call itself overwrote the caller's own LR, and what it called may have changed
+            // r0-r3; r12 is kept, as hand-written code that returns through it counts on.
+            caller.known &= ~0x400fu;
             how = next;
             exact = false;
         }

@@ -11,7 +11,11 @@
 # instruction first, and in main() from frame_hog() once it has given back its stack, where the
 # prologue alone would mislead; the call frame information finds main() past on_the_stack(), whose
 # array leaves only its frame pointer to go by; the calls run through an interrupt and through the
-# fault to main(); and core 1's calls end at the boot ROM code that started it.
+# fault to main(); core 1's calls end at the boot ROM code that started it; and, stepping one
+# instruction at a time through main()'s calls, the interrupt, core 1's function and the fault,
+# each step changes the calls only as a call, a return or an exception would, with none guessed at,
+# and with no call frame information only on_the_stack()'s caller guessed at; and Step out from
+# by_ip(), which returns through r12, stops in main() after it has popped what it pushed.
 #   ci/calls-test.sh PICOCALC_SIM pico2|pico ELF
 # PICOCALC_SIM_ROM, if set, is the RP2040 boot ROM for the Pico build.
 set -u
@@ -250,5 +254,58 @@ sed "s/prologue.txt/damaged.txt/" "$work/prologue.pcs" >"$work/damaged.pcs"
 run damaged.pcs "$work/damaged.elf"
 check "the calls at leaf with frame entries that lead out of .debug_frame: $(names_of damaged.txt)" \
     '[ "$(names_of damaged.txt)" = "$(names_of leaf.txt)" ]'
+
+# One instruction at a time from main(), through its calls from down() on, the interrupt, core 1's
+# function and the fault, with the calls logged after each step.
+steps() {
+    yes "$(printf 'debug step %s\ndebug bt %s' "$1" "$1")" | head -n $((2 * $2))
+}
+stretch() {
+    printf 'debug print SEGMENT\ndebug break %s\ndebug run\ndebug wait 3000\ndebug clear %s\ndebug bt %s\n' "$1" "$1" "$2"
+    steps "$2" "$3"
+}
+{
+    printf 'debug break main\ndebug wait 3000\ndebug clear main\ndebug bt 0\n'
+    steps 0 1500
+    stretch down 0 3000
+    stretch alarm_fired 0 2500
+    stretch core1_main 1 200
+    stretch fault_here 0 60
+    echo "quit 0"
+} >"$work/steps.pcs"
+run steps.pcs
+tr -d '\r' <"$work/err.log" >"$work/steps.log"
+python3 "$(dirname "$0")/calls-steps.py" "$work/steps.log" >"$work/steps.txt" 2>&1
+stepped=$?
+# The functions whose instructions the steps must have gone through for the check to mean anything.
+missed=
+for f in down frame_hog on_the_stack high_registers by_ip strcmp _veneer alarm_pool_irq_handler core1_main isr_hardfault; do
+    grep -q "#0  [0-9a-f]\{8\}  [A-Za-z0-9_]*$f" "$work/steps.log" || missed="$missed $f"
+done
+cp "$work/steps.txt" "$work/err.log"
+check "the calls after each step: $(tail -n 1 "$work/steps.txt")${missed:+, never in$missed}" \
+    '[ $stepped -eq 0 ] && [ -z "$missed" ] && grep -q "^7260 steps, .* 1 exceptions$" "$work/steps.txt"'
+
+# The same steps with no call frame information, where only on_the_stack()'s caller has to be
+# guessed at.
+run steps.pcs "$work/prologue.elf"
+tr -d '\r' <"$work/err.log" >"$work/steps.log"
+python3 "$(dirname "$0")/calls-steps.py" "$work/steps.log" on_the_stack >"$work/err.log" 2>&1
+stepped=$?
+check "the calls after each step from the functions' instructions alone: $(tail -n 1 "$work/err.log")" '[ $stepped -eq 0 ]'
+
+# by_ip() has popped what it pushed by its ADD, which only its remaining instructions show.
+cat >"$work/ip.pcs" <<EOF
+debug break by_ip+0xa
+debug wait 3000
+debug dump $work/ip.txt
+debug out 0
+debug dump $work/ip-out.txt
+quit 0
+EOF
+run ip.pcs
+check "step out from by_ip+0xa, which returns through r12, stopped at $(pc_of ip-out.txt), where main called it: $(names_of ip.txt)" \
+    '[ -n "$(pc_of ip-out.txt)" ] && [ "$(pc_of ip-out.txt)" = "$(pcs_of ip.txt | cut -d" " -f2)" ] &&
+     names_of ip.txt | grep -Eq "^by_ip\+0xa main\+0x[0-9a-f]+ $"'
 
 [ -z "$fail" ]
