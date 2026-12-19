@@ -588,6 +588,8 @@ struct chip {
     // The function names of the image last written, for messages; NULL when there are none.
     const struct elf_symbols *symbols;
     debug_t *dbg;
+    // While set, given each run of code that a core is about to run from flash.
+    void (*flash_code)(struct chip *m, uint32_t pc, const uint8_t *code, uint32_t len);
 };
 
 extern chip_t *g_chip;

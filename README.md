@@ -412,13 +412,16 @@ variable names, as for an app that uf2loader installed from the SD card; they st
 image is written, through restarts that write the same one again.
 
 The window keeps its breakpoints, stops and watches for each firmware in `debugger.ini` in the
-[data folder](#settings-file), under the ELF file the names came from, or else the UF2 or ELF file
-last written. Opening the window, or a different firmware's names arriving while it is open, sets
-them as they were when that firmware was last debugged, in place of the window's own; a firmware
-with nothing saved keeps what the window has. Detach and closing the window leave the saved set as
-it was. Whenever the names change, as when a new build is flashed, each breakpoint and data watch
-works out its address again from the name or expression it was set with, so a breakpoint on a
-function follows it to wherever the new build put it.
+[data folder](#settings-file), under an ELF file loaded with Symbols..., or else the ELF file the
+names came from or the UF2 or ELF file last written. That file must describe the code running from
+flash: once uf2loader has started an app from the SD card, or an app it installed in an earlier run
+boots, the uf2loader file written does not, and the window says they are not kept until the app's
+ELF file is loaded. Opening the window, or a different firmware's names arriving while it is open,
+sets them as they were when that firmware was last debugged, in place of the window's own; a
+firmware with nothing saved keeps what the window has, and saves it once it changes. Detach and
+closing the window leave the saved set as it was. Whenever the names change, as when a new build is
+flashed, each breakpoint and data watch works out its address again from the name or expression it
+was set with, so a breakpoint on a function follows it to wherever the new build put it.
 
 - **Code**: the instructions around the selected core's pc, with function names when an ELF file
   was loaded, the function each branch goes to and the value each literal load reads. Clicking left
@@ -537,8 +540,9 @@ as its message, as in `break f_write if r2 > 512 core 0 log wrote {r2} bytes`. `
 hits go by, each still counted, before the stop acts. `stops` lists the stops, numbered for
 `remove`, `enable` and `disable`, with their hits; `events` lists the events, or writes them to
 FILE. `symbols FILE` loads an ELF file's names as the window's Symbols does, and `symbols` alone
-says where the names come from. `print` gives a message with values in braces, as a breakpoint
-logs it, as core 0 has them now: `print counter {counter}, at {&counter:x}`.
+says where the names come from, and whether the code running from flash is not the image last
+written, as when a loader has started an app. `print` gives a message with values in braces, as a
+breakpoint logs it, as core 0 has them now: `print counter {counter}, at {&counter:x}`.
 
 The window and GDB can be attached together. Either one halts and runs both cores, each keeps its
 own breakpoints, and the machine runs again only when the last of them detaches.
@@ -957,9 +961,11 @@ build's, that a UF2 alone takes them from `--symbols` and from a script's `debug
 restart keeps, and that a breakpoint on `stop_here` moves to where new names put it.
 
 `ci/partition-test.sh` writes a stand-in for uf2loader's first stage, whose partition table is in a
-second block beyond the first 4 KB of flash as uf2loader's is, then writes tests/elf's app over it as
-a UF2 and as an ELF file. It checks that the app lands in the app partition, that the loader is
-left as it was, and that the app boots from the partition on Raspberry Pi's ROM and the stand-in.
+second block beyond the first 4 KB of flash as uf2loader's is, then writes tests/elf's app over it
+as a UF2 and as an ELF file. It checks that the app lands in the app partition, that the loader is
+left as it was, and that the app boots from the partition on Raspberry Pi's ROM and the stand-in. It
+then checks that the app's code is taken for the app's image, but not for the loader's when the
+loader is written again over it.
 
 `tests/gdb` counts in a loop until a debugger sets `release`, then prints it and stops at a BKPT.
 `ci/gdb-test.sh` runs it on the Pico 2 and the Pico with the GDB server on, and `ci/gdb-client.py`

@@ -2527,7 +2527,7 @@ struct debugger_t {
     // The firmware whose setup debugger.ini keeps the window's breakpoints, stops and watches as, and
     // the lines last saved there. restore brings the saved setup back, as when the window opens;
     // skip takes the next lines as saved without writing them, as after a detach clears the stops.
-    std::string setup_firmware, setup_note;
+    std::string setup_firmware, setup_note, setup_why;
     std::vector<std::string> setup_saved;
     bool setup_restore = true, setup_skip = false;
 } dbgw;
@@ -2687,17 +2687,21 @@ bool debugger_restore(const std::string &firmware)
 }
 
 // Keeps debugger.ini in step with the window, and brings back the setup saved for a firmware when
-// the window opens or the firmware changes. With nothing saved for it, the window keeps its own.
+// the window opens or the firmware changes. With nothing saved for it, the window keeps its own but
+// saves it for that firmware only once it changes, so that a firmware seen for a moment, such as a
+// loader starting an app, does not take the app's setup.
 void debugger_setup_sync()
 {
-    char firmware[4096];
-    picocalc_sim_dbg_firmware(firmware, sizeof(firmware));
+    char firmware[4096], why[512];
+    picocalc_sim_dbg_firmware(firmware, sizeof(firmware), why, sizeof(why));
+    dbgw.setup_why = why;
     if (!firmware[0]) {
         dbgw.setup_firmware.clear();
         return;
     }
     if (dbgw.setup_restore || dbgw.setup_firmware != firmware) {
-        dbgw.setup_skip = debugger_restore(firmware);
+        debugger_restore(firmware);
+        dbgw.setup_skip = true;
         dbgw.setup_firmware = firmware;
         dbgw.setup_restore = false;
         dbgw.setup_saved.clear();
@@ -2900,6 +2904,10 @@ void debugger_toolbar()
         note("No function or variable names: Symbols... loads the firmware's ELF file.");
     if (!dbgw.setup_note.empty())
         note(dbgw.setup_note.c_str());
+    if (!dbgw.setup_why.empty() && (!dbgw.stops.empty() || !dbgw.watches.empty()))
+        note(("Breakpoints, stops and watches are not kept for next time: " + dbgw.setup_why +
+              ". Loading the firmware's ELF file with Symbols... keeps them under that file.")
+                 .c_str());
     if (!dbgw.message.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
         ImGui::TextWrapped("%s", dbgw.message.c_str());

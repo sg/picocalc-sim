@@ -1202,10 +1202,16 @@ static bool cmd_symbols(const char *arg, char *out, size_t len)
     if (path[0])
         return debug_load_symbols(path, out, len);
     size_t variables, functions = debug_symbols_file(path, sizeof(path), &variables);
+    int at;
     if (!path[0])
-        snprintf(out, len, "No symbols: names come from the firmware's ELF file, which symbols FILE loads.");
+        at = snprintf(out, len, "No symbols: names come from the firmware's ELF file, which symbols FILE loads.");
     else
-        snprintf(out, len, "%zu functions and %zu variables from %s.", functions, variables, path);
+        at = snprintf(out, len, "%zu functions and %zu variables from %s.", functions, variables, path);
+    char image_name[256];
+    if (debug_other_code(image_name, sizeof(image_name)) && at >= 0 && (size_t)at < len)
+        snprintf(out + at, len - (size_t)at,
+                 " The code running from flash is not %s's, as when a loader has started an app from the SD card.",
+                 image_name);
     return true;
 }
 

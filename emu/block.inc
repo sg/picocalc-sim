@@ -948,6 +948,8 @@ static bool block_build(chip_t *m, block_t *b, uint32_t pc, const uint8_t *page)
     b->bytes = (uint16_t)(a - pc);
     m->blocks_built++;
     memcpy(b->code, src, b->bytes);
+    if (unlikely(m->flash_code != NULL) && src >= m->flash && src < m->flash + m->flash_size)
+        m->flash_code(m, pc, b->code, b->bytes);
     return true;
 }
 

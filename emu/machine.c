@@ -338,6 +338,88 @@ static int block_order(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
+// The flash blocks of the image last written, sorted by address, to tell whether the code the cores
+// run from flash is still that image's: a loader such as uf2loader may have put an app from the SD
+// card in flash since, or before in a flash file kept from an earlier run, which neither the image's
+// file nor its names describe.
+static uf2_file_t image;
+static bool other_code;
+// The 256-byte pages of the flash window whose code was found to be the image's, in the code
+// generation pages_gen; a flash write or a reset starts a new generation.
+static uint8_t image_pages[(16u << 20) / 256 / 8];
+static uint32_t pages_gen;
+
+static bool image_holds(uint32_t addr, const uint8_t *code, uint32_t len)
+{
+    while (len) {
+        size_t lo = 0, hi = image.count;
+        while (lo < hi) {
+            size_t mid = lo + (hi - lo) / 2;
+            if (image.blocks[mid].addr <= addr)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        if (!lo)
+            return false;
+        const uf2_block_t *b = &image.blocks[lo - 1];
+        if (addr >= b->addr + b->len)
+            return false;
+        uint32_t n = b->addr + b->len - addr;
+        if (n > len)
+            n = len;
+        if (memcmp(b->data + (addr - b->addr), code, n))
+            return false;
+        addr += n;
+        code += n;
+        len -= n;
+    }
+    return true;
+}
+
+static void flash_code(chip_t *m, uint32_t pc, const uint8_t *code, uint32_t len)
+{
+    if (pages_gen != m->code_gen) {
+        memset(image_pages, 0, sizeof(image_pages));
+        pages_gen = m->code_gen;
+    }
+    // Flash shows through more than one address range, and through the RP2350's address
+    // translation, which puts a partition at XIP_BASE; the image's addresses are XIP_BASE's.
+    uint32_t off = pc & 0x00ffffffu, page = off >> 8;
+    if (image_pages[page >> 3] & (1u << (page & 7)))
+        return;
+    if (!image_holds(XIP_BASE | off, code, len)) {
+        other_code = true;
+        m->flash_code = NULL;
+        return;
+    }
+    image_pages[page >> 3] |= (uint8_t)(1u << (page & 7));
+}
+
+static void check_flash_code(void)
+{
+    chip.flash_code = image.count && !other_code ? flash_code : NULL;
+}
+
+// A RAM image's code runs from SRAM, which nothing checks.
+static void watch_image(const char *path)
+{
+    char err[256];
+    uf2_free(&image);
+    other_code = false;
+    if (uf2_load(path, &image, err, sizeof(err)) && !image.ram) {
+        size_t n = 0;
+        for (size_t i = 0; i < image.count; i++)
+            if ((image.blocks[i].addr >> 24) == (XIP_BASE >> 24))
+                image.blocks[n++] = image.blocks[i];
+        image.count = n;
+        qsort(image.blocks, image.count, sizeof(*image.blocks), block_order);
+    } else {
+        uf2_free(&image);
+    }
+    check_flash_code();
+}
+
 // Whether the ELF file's image is in the UF2, so that its names fit the code the UF2 holds.
 static bool image_matches(const char *uf2_path, const char *elf_path)
 {
@@ -375,6 +457,7 @@ static bool elf_beside(const char *uf2_path, char *out, size_t len)
 
 static void wrote_image(const char *path)
 {
+    watch_image(path);
     // A restart with a UF2 given writes the same image again.
     if (symbols_by_hand && !strcmp(path, last_image))
         return;
@@ -424,11 +507,30 @@ bool debug_load_symbols(const char *path, char *out, size_t len)
     return true;
 }
 
-void debug_firmware_file(char *path, size_t len)
+void debug_firmware_file(char *path, size_t len, char *why, size_t why_len)
 {
     picocalc_sim_machine_lock();
-    snprintf(path, len, "%s", symbols.count ? symbols_path : last_image);
+    path[0] = why[0] = 0;
+    if (symbols_by_hand)
+        snprintf(path, len, "%s", symbols_path);
+    else if (other_code)
+        snprintf(why, why_len,
+                 "the code running from flash is not %s's, as when a loader has started an app from the SD card",
+                 base_name(last_image));
+    else if (symbols.count || last_image[0])
+        snprintf(path, len, "%s", symbols.count ? symbols_path : last_image);
+    else
+        snprintf(why, why_len, "this firmware was not loaded from a file");
     picocalc_sim_machine_unlock();
+}
+
+bool debug_other_code(char *image_name, size_t len)
+{
+    picocalc_sim_machine_lock();
+    bool other = other_code && !symbols_by_hand;
+    snprintf(image_name, len, "%s", other ? base_name(last_image) : "");
+    picocalc_sim_machine_unlock();
+    return other;
 }
 
 size_t debug_symbols_file(char *path, size_t len, size_t *variables)
@@ -877,6 +979,7 @@ static bool start(uf2_file_t *f)
     chip_ready = true;
     chip.symbols = &symbols;
     chip.dbg = &dbg;
+    check_flash_code();
     // The debuggers' watches outlive the chip, so the new one's page tables must leave them out.
     chip_rebuild_pages(&chip);
     if (picocalc_sim_opts.usb)
@@ -1308,6 +1411,9 @@ void debug_flash_done(void)
         elf_symbols_free(&symbols);
         symbols_path[0] = last_image[0] = 0;
         symbols_by_hand = false;
+        uf2_free(&image);
+        other_code = false;
+        check_flash_code();
         debug_stops_resymbol();
     }
     picocalc_sim_machine_unlock();

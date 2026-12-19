@@ -251,9 +251,9 @@ size_t picocalc_sim_dbg_symbols_file(char *path, size_t len, size_t *variables)
     return debug_symbols_file(path, len, variables);
 }
 
-void picocalc_sim_dbg_firmware(char *path, size_t len)
+void picocalc_sim_dbg_firmware(char *path, size_t len, char *why, size_t why_len)
 {
-    debug_firmware_file(path, len);
+    debug_firmware_file(path, len, why, why_len);
 }
 
 const char *picocalc_sim_dbg_symbol(uint32_t addr, char *buf, size_t len)

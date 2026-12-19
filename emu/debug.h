@@ -58,9 +58,13 @@ const struct elf_symbols *debug_symbols(void);
 bool debug_load_symbols(const char *path, char *out, size_t len);
 // The ELF file the names came from, or "" for none; returns how many functions it names.
 size_t debug_symbols_file(char *path, size_t len, size_t *variables);
-// The firmware being debugged: the ELF file its names came from, or else the UF2 or ELF file last
-// written, or "" for neither.
-void debug_firmware_file(char *path, size_t len);
+// The firmware being debugged: an ELF file loaded by hand, or else the ELF file the names came from
+// or the UF2 or ELF file last written, while the code running from flash is that image's. Otherwise
+// "", with why there is none in why.
+void debug_firmware_file(char *path, size_t len, char *why, size_t why_len);
+// Whether code that is not the image last written has run from flash since it was written, when no
+// names were loaded by hand; image_name gets the image's file name.
+bool debug_other_code(char *image_name, size_t len);
 // The id cpu_debug_read takes for a register named as the Debugger window names it, such as r3,
 // sp, xpsr or s0.
 bool debug_register_id(const char *name, int *id);

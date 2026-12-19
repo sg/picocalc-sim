@@ -98,9 +98,10 @@ const char *picocalc_sim_dbg_symbol(uint32_t addr, char *buf, size_t len);
 bool picocalc_sim_dbg_load_symbols(const char *path, char *out, size_t len);
 // The ELF file the names come from, or "" for none; returns how many functions it names.
 size_t picocalc_sim_dbg_symbols_file(char *path, size_t len, size_t *variables);
-// The firmware being debugged, which the window keeps a setup for: the ELF file its names came
-// from, or else the UF2 or ELF file last written, or "" for neither.
-void picocalc_sim_dbg_firmware(char *path, size_t len);
+// The firmware being debugged, which the window keeps a setup for: an ELF file loaded by hand, or
+// else the ELF file its names came from or the UF2 or ELF file last written, while the code running
+// from flash is that image's. Otherwise "", with why there is none in why.
+void picocalc_sim_dbg_firmware(char *path, size_t len, char *why, size_t why_len);
 
 typedef struct {
     // 0 for a heading, then deeper for what is under it.
