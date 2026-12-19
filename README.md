@@ -996,12 +996,12 @@ run in an interrupt and on core 1, then faults. `ci/calls-test.sh` runs it on th
 Pico and checks that Step over a call that recurses stops after it in the same frame, and that a
 breakpoint on `isr_hardfault`, which the ELF file gives no size, stops there by that name. It checks
 that the calls are found from the call frame information, from prologues alone with that information
-hidden, and from the stack alone with the UF2 and no ELF file; that Step out stops in each caller,
-also when deeper calls return to the same instruction first, from an epilogue the call frame
-information leaves out, and from the stack alone partway through a function after a call it made has
-returned; that the calls run on through a frame pointer, an interrupt and the fault to `main`; and
-that core 1's calls end at the boot ROM code that started it, also when they are found from its
-stack alone.
+hidden or damaged so that its entries lead out of the section, and from the stack alone with the UF2
+and no ELF file; that Step out stops in each caller, also when deeper calls return to the same
+instruction first, from an epilogue the call frame information leaves out, and from the stack alone
+partway through a function after a call it made has returned; that the calls run on through a frame
+pointer, an interrupt and the fault to `main`; and that core 1's calls end at the boot ROM code that
+started it, also when they are found from its stack alone.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

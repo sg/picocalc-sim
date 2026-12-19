@@ -4,14 +4,14 @@
 # returns to the same instruction first, and unless a breakpoint on isr_hardfault, which the ELF file
 # gives no size, stops the fault there under that name. Then fails unless the calls that led to
 # leaf() are found from the ELF file's call frame information, from the functions' prologues when it
-# has none, and from return addresses on the stack with a UF2 alone, on core 1 within its own stack,
-# where Step out from partway through a function, after a call it made has returned, still stops in
-# its caller; Step out stops in each caller
-# in turn, down() included, in down(3) from the start of down(2) though deeper calls return to the
-# same instruction first, and in main() from frame_hog() once it has given back its stack, where
-# the prologue alone would mislead; the call frame information finds main() past on_the_stack(),
-# whose array leaves only its frame pointer to go by; the calls run through an interrupt and through
-# the fault to main(); and core 1's calls end at the boot ROM code that started it.
+# has none or its entries lead out of the section, and from return addresses on the stack with a UF2
+# alone, on core 1 within its own stack, where Step out from partway through a function, after a
+# call it made has returned, still stops in its caller; Step out stops in each caller in turn,
+# down() included, in down(3) from the start of down(2) though deeper calls return to the same
+# instruction first, and in main() from frame_hog() once it has given back its stack, where the
+# prologue alone would mislead; the call frame information finds main() past on_the_stack(), whose
+# array leaves only its frame pointer to go by; the calls run through an interrupt and through the
+# fault to main(); and core 1's calls end at the boot ROM code that started it.
 #   ci/calls-test.sh PICOCALC_SIM pico2|pico ELF
 # PICOCALC_SIM_ROM, if set, is the RP2040 boot ROM for the Pico build.
 set -u
@@ -228,5 +228,27 @@ check "step out from $vla_ret with the stack alone, after on_the_stack's call to
 check "the calls on core 1 from its stack alone, to the boot ROM: $(core1_calls_of scan1.txt | awk '{printf "%s ", $1}')" \
     '[ "$(core1_calls_of scan1.txt | head -n 1 | cut -d" " -f1)" = "$core1_at" ] &&
      core1_calls_of scan1.txt | tail -n 1 | grep -Eq "^0000[0-7][0-9a-f]{3} "'
+
+# Every frame entry's CIE pointer just under 4 GB, as a damaged file might have it.
+python3 -I -c 'import struct, sys
+b = bytearray(open(sys.argv[1], "rb").read())
+shoff, = struct.unpack_from("<I", b, 32)
+shentsize, shnum, shstrndx = struct.unpack_from("<HHH", b, 46)
+names, = struct.unpack_from("<I", b, shoff + shstrndx * shentsize + 16)
+for i in range(shnum):
+    name, = struct.unpack_from("<I", b, shoff + i * shentsize)
+    if b[names + name:names + name + 13] == b".debug_frame\0":
+        off, size = struct.unpack_from("<II", b, shoff + i * shentsize + 16)
+at = 0
+while at + 16 <= size:
+    length, cie = struct.unpack_from("<II", b, off + at)
+    if cie != 0xffffffff:
+        struct.pack_into("<I", b, off + at + 4, 0xfffffffe)
+    at += length + 4
+open(sys.argv[2], "wb").write(b)' "$elf" "$work/damaged.elf"
+sed "s/prologue.txt/damaged.txt/" "$work/prologue.pcs" >"$work/damaged.pcs"
+run damaged.pcs "$work/damaged.elf"
+check "the calls at leaf with frame entries that lead out of .debug_frame: $(names_of damaged.txt)" \
+    '[ "$(names_of damaged.txt)" = "$(names_of leaf.txt)" ]'
 
 [ -z "$fail" ]

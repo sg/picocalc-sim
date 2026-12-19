@@ -219,7 +219,7 @@ static void load_frames(FILE *f, const uint8_t h[52], elf_symbols_t *out)
             uint32_t len = rd32le(out->frame + at), id = rd32le(out->frame + at + 4);
             if (len == 0xffffffffu || len < 12 || len > size - at - 4)
                 break;
-            if (id != 0xffffffffu && id + 4 <= size) {
+            if (id != 0xffffffffu && id <= size - 4) {
                 if (out->nfdes == cap) {
                     struct elf_fde *more = realloc(out->fdes, (cap ? cap * 2 : 256) * sizeof(*out->fdes));
                     if (!more)

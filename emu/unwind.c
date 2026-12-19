@@ -145,10 +145,10 @@ static uint32_t le32(const uint8_t *p)
 
 static bool parse_cie(const elf_symbols_t *s, uint32_t at, cie_t *cie)
 {
-    if (at + 8 > s->frame_len)
+    if (s->frame_len < 9 || at > s->frame_len - 9 || le32(s->frame + at) > s->frame_len - at - 4)
         return false;
     const uint8_t *base = s->frame + at, *end = base + 4 + le32(base);
-    if (end > s->frame + s->frame_len || le32(base + 4) != 0xffffffffu)
+    if (end < base + 9 || le32(base + 4) != 0xffffffffu)
         return false;
     const uint8_t *p = base + 8;
     uint8_t version = *p++;
