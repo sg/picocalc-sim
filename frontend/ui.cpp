@@ -2483,8 +2483,8 @@ struct debugger_t {
     std::vector<uint32_t> before;
     std::vector<picocalc_sim_dbg_insn_t> code;
     std::vector<uint32_t> bps;
-    // The calls that led to where the core is halted, and the one chosen to show, or -1. Showing a
-    // caller's code stops following pc only until the machine moves again, if it was followed.
+    // The calls that led to where the core is halted, the one chosen to show, or -1, and whether
+    // to follow pc again once the machine moves, as showing a caller's code stops following it.
     std::vector<picocalc_sim_dbg_frame_t> calls;
     int frame = -1;
     bool follow_again = false;

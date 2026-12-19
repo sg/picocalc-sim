@@ -22,7 +22,7 @@ typedef struct {
     uint8_t how;
 } unwind_frame_t;
 
-// The calls that led to where the core stands, innermost first, up to main when the names say where
-// it is. Reads memory without changing anything. Returns how many frames, at most max.
+// Reads, without changing anything, the calls that led to where the core stands, innermost first,
+// up to main when the names say where it is, and returns how many frames, at most max.
 int unwind_calls(chip_t *m, int core, unwind_frame_t *out, int max);
 const char *unwind_exception_name(unsigned exception, char *buf, size_t len);

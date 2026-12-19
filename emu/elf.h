@@ -38,6 +38,6 @@ const char *elf_symbol_at(const elf_symbols_t *s, uint32_t addr, uint32_t *offse
 bool elf_symbol_find(const elf_symbols_t *s, const char *name, uint32_t *addr, uint32_t *size, bool *func);
 // The start and size of the function addr is in; false if none.
 bool elf_function_at(const elf_symbols_t *s, uint32_t addr, uint32_t *start, uint32_t *size);
-// The .debug_frame entry for the code at addr: its CIE and FDE, each from its length field on,
-// within the section of frame_len bytes at s->frame. False if no entry covers addr.
+// The .debug_frame entry for the code at addr, as where its CIE and its FDE start in s->frame;
+// false if no entry covers addr.
 bool elf_frame_entry(const elf_symbols_t *s, uint32_t addr, uint32_t *cie, uint32_t *fde);

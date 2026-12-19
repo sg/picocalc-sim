@@ -646,11 +646,10 @@ int unwind_calls(chip_t *m, int core, unwind_frame_t *out, int max)
         }
         rs = caller;
     }
-    // Without frame information or names the rest can only be guessed at from what looks like a
-    // return address: in LR first, while the core's registers or an exception frame give it and it
-    // seems to lead to pc, then in words above the stack pointer. Callers already found from the code
-    // that lead into code with no names most likely reached the bottom of the stack, as a core's
-    // first function called from the boot ROM does.
+    // Without frame information or names the rest is guessed at from what looks like a return
+    // address, in LR and then in words above the stack pointer, unless callers already found from
+    // the code led into code with no names, which is most likely the bottom of the stack, as the
+    // boot ROM code that calls a core's first function is.
     for (int i = 1; i < n; i++)
         if (out[i].how != UNWIND_EXCEPTION)
             return n;

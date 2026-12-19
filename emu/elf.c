@@ -189,8 +189,8 @@ static int by_fde_start(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
-// Keeps .debug_frame and an index of its FDEs by address. 64-bit DWARF entries end the index, as
-// nothing built for these chips uses them.
+// Keeps .debug_frame and an index of its FDEs by address, which ends at a 64-bit DWARF entry, as
+// nothing built for these chips has one.
 static void load_frames(FILE *f, const uint8_t h[52], elf_symbols_t *out)
 {
     uint32_t shoff = rd32le(h + 32);
