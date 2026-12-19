@@ -2877,6 +2877,8 @@ void debugger_toolbar()
         if (ImGui::RadioButton(label, dbgw.core == c)) {
             dbgw.core = c;
             dbgw.follow = true;
+            dbgw.follow_again = false;
+            dbgw.frame = -1;
             dbgw.before.clear();
             dbgw.stale = true;
         }
