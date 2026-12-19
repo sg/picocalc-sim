@@ -19,6 +19,14 @@
 #define HIT_LOG 2048
 #define MSG_VALUES 4
 #define MAX_WORDS 64
+// How far below a stack's lowest address an sp can be and still be taken as that stack's, rather
+// than as another stack the firmware has moved the core to.
+#define STACK_REACH 0x10000u
+// The addresses a null pointer stop covers, and the boot ROM's header in them, which firmware
+// reads to find the ROM's functions.
+#define NULL_SPAN 0x1000u
+#define ROM_HEADER 0x10u
+#define ROM_HEADER_END 0x20u
 
 enum { ACC_WRITE = 1, ACC_READ = 2 };
 enum { IF_ANY, IF_CHANGES, IF_EQUALS };
@@ -37,6 +45,11 @@ typedef struct {
     // from what it watches.
     uint32_t addr, len, value;
     bool len_given;
+    // A stack stop's lowest address for each core's main stack, 0 for a core it leaves alone; the
+    // lowest sp each core has been seen at below it, 0 if never; and whether each core's sp is
+    // below it now, as far as the last look found.
+    uint32_t limit[2], low[2];
+    bool below[2];
     // A network stop's host, as a dotted address or a name, and port; empty and 0 for any.
     char host[64];
     uint16_t port;
@@ -117,15 +130,35 @@ static void changed(void)
     cpu_code_changed(m);
 }
 
+// Each core is told of an sp below the highest of its stack stops' lowest addresses, and while a
+// stop has seen it below, of every sp, so that the stop learns when the stack has come back.
+static void stack_floors(chip_t *m)
+{
+    m->core[0].sp_floor = m->core[1].sp_floor = 0;
+    for (int i = 0; i < nstops; i++) {
+        const stop_t *s = &stops[i];
+        for (int core = 0; core < 2 && s->kind == PICOCALC_SIM_STOP_STACK && active(s); core++) {
+            uint32_t floor = s->below[core] ? UINT32_MAX : s->limit[core];
+            if (floor > m->core[core].sp_floor)
+                m->core[core].sp_floor = floor;
+        }
+    }
+}
+
 void debug_stops_pages(chip_t *m)
 {
     m->watching = m->fault_stop = false;
+    stack_floors(m);
     for (int i = 0; i < nstops; i++) {
         const stop_t *s = &stops[i];
         if (!active(s))
             continue;
         if (s->kind == PICOCALC_SIM_STOP_FAULT)
             m->fault_stop = true;
+        if (s->kind == PICOCALC_SIM_STOP_NULL) {
+            m->watching = true;
+            m->rpage[0] = m->rpage_plain[0] = NULL;
+        }
         if (s->kind != PICOCALC_SIM_STOP_WATCH)
             continue;
         m->watching = true;
@@ -224,6 +257,63 @@ static bool watched_value(chip_t *m, cpu_t *c, const stop_t *s, uint32_t addr, i
     return true;
 }
 
+void debug_stack_low(cpu_t *c, bool entry)
+{
+    // The stops are for each core's main stack, which a thread on the process stack is not using.
+    if (!c->ipsr && (cpu_debug_read(c, CPU_DREG_CONTROL) & 2))
+        return;
+    uint32_t sp = c->r[13];
+    bool turned = false;
+    for (int i = 0; i < nstops; i++) {
+        stop_t *s = &stops[i];
+        uint32_t limit = s->kind == PICOCALC_SIM_STOP_STACK ? s->limit[c->id] : 0;
+        if (!limit || !applies(s, c))
+            continue;
+        bool below = sp < limit && limit - sp <= STACK_REACH;
+        if (below && (!s->low[c->id] || sp < s->low[c->id]))
+            s->low[c->id] = sp;
+        if (below == s->below[c->id])
+            continue;
+        s->below[c->id] = below;
+        turned = true;
+        if (!below || !counts(s))
+            continue;
+        char by[128], fn[96], text[240];
+        if (entry)
+            snprintf(by, sizeof(by), "as exception %u was taken", (unsigned)c->ipsr);
+        else
+            snprintf(by, sizeof(by), "by %08x%s", (unsigned)c->cur_pc, note(c->cur_pc, fn, sizeof(fn)));
+        snprintf(text, sizeof(text), "core %d's stack overflowed: sp went to %08x, %u byte%s below its lowest address "
+                 "%08x, %s", c->id, (unsigned)sp, (unsigned)(limit - sp), limit - sp == 1 ? "" : "s", (unsigned)limit, by);
+        fire(c->m, c, text, !s->log, NULL, entry ? NULL : &c->cur_pc, &sp);
+    }
+    if (turned)
+        stack_floors(c->m);
+}
+
+// An access in the first NULL_SPAN bytes by anything but the boot ROM's own code, other than a
+// read of the ROM's header.
+static void null_access(chip_t *m, cpu_t *c, stop_t *s, uint32_t addr, int size, uint32_t v, bool write)
+{
+    if (addr >= NULL_SPAN || !applies(s, c) || (c && c->cur_pc < (m->rp2040 ? 0x4000u : ROM_SIZE)))
+        return;
+    if (!write && addr >= ROM_HEADER && addr + (uint32_t)size <= ROM_HEADER_END)
+        return;
+    if (!counts(s))
+        return;
+    char who[24], by[128] = "", text[240];
+    if (c) {
+        char fn[96];
+        snprintf(who, sizeof(who), "core %d", c->id);
+        snprintf(by, sizeof(by), ", by %08x%s", (unsigned)c->cur_pc, note(c->cur_pc, fn, sizeof(fn)));
+    } else {
+        snprintf(who, sizeof(who), "DMA channel %d", m->dma_ch);
+    }
+    snprintf(text, sizeof(text), "%s %s %d byte%s at %08x through a null pointer: %0*x%s", who, write ? "wrote" : "read",
+             size, size > 1 ? "s" : "", (unsigned)addr, size * 2, (unsigned)v, by);
+    fire(m, c, text, !s->log, NULL, c ? &c->cur_pc : NULL, &addr);
+}
+
 void debug_watch_access(chip_t *m, cpu_t *c, uint32_t addr, int size, uint32_t v, bool write)
 {
     bool matched = false, halt = false, old_ok = false, old_read = false;
@@ -231,6 +321,8 @@ void debug_watch_access(chip_t *m, cpu_t *c, uint32_t addr, int size, uint32_t v
     const stop_t *gdb_watch = NULL;
     for (int i = 0; i < nstops; i++) {
         stop_t *s = &stops[i];
+        if (s->kind == PICOCALC_SIM_STOP_NULL)
+            null_access(m, c, s, addr, size, v, write);
         if (s->kind != PICOCALC_SIM_STOP_WATCH || !(s->access & (write ? ACC_WRITE : ACC_READ)) || !applies(s, c))
             continue;
         if ((uint64_t)addr + (uint64_t)size <= s->addr || (uint64_t)addr >= (uint64_t)s->addr + s->len)
@@ -486,6 +578,18 @@ void debug_stops_tidy(void)
 
 static void command_of(const stop_t *s, char *out, size_t len);
 
+// How far below its lowest address a stack stop has seen each core's sp, to follow what it is.
+static const char *depths(const stop_t *s, char *out, size_t len)
+{
+    size_t at = 0;
+    out[0] = 0;
+    for (int core = 0; core < 2 && at < len; core++)
+        if (s->low[core])
+            at += (size_t)snprintf(out + at, len - at, ", core %d has been %u bytes below", core,
+                                   (unsigned)(s->limit[core] - s->low[core]));
+    return out;
+}
+
 static void describe(const stop_t *s, picocalc_sim_dbg_stop_t *d)
 {
     memset(d, 0, sizeof(*d));
@@ -559,6 +663,27 @@ static void describe(const stop_t *s, picocalc_sim_dbg_stop_t *d)
             snprintf(d->what, sizeof(d->what), "core %d", s->core);
         snprintf(d->when, sizeof(d->when), "fault taken");
         break;
+    case PICOCALC_SIM_STOP_STACK: {
+        const elf_symbols_t *syms = debug_symbols();
+        static const char *const names[] = {" (__StackBottom)", " (__StackOneBottom)"};
+        size_t at = 0;
+        for (int core = 0; core < 2 && at < sizeof(d->what); core++)
+            if (s->limit[core])
+                at += (size_t)snprintf(d->what + at, sizeof(d->what) - at, "%score %d below %08x%s", at ? ", " : "", core,
+                                       (unsigned)s->limit[core],
+                                       syms->stack_bottom[core] == s->limit[core] ? names[core] : "");
+        char deep[96];
+        snprintf(d->when, sizeof(d->when), "stack overflows%s", depths(s, deep, sizeof(deep)));
+        d->addr = s->limit[0] ? s->limit[0] : s->limit[1];
+        break;
+    }
+    case PICOCALC_SIM_STOP_NULL:
+        if (s->core < 0)
+            snprintf(d->what, sizeof(d->what), "any core or DMA");
+        else
+            snprintf(d->what, sizeof(d->what), "core %d", s->core);
+        snprintf(d->when, sizeof(d->when), "null pointer read or written");
+        break;
     }
     size_t at = strlen(d->when);
     if (s->after)
@@ -577,6 +702,8 @@ static const char *kind_word(int kind)
     case PICOCALC_SIM_STOP_SD_READ: return "sd-read";
     case PICOCALC_SIM_STOP_NET_CONNECT: return "net-connect";
     case PICOCALC_SIM_STOP_FAULT: return "fault";
+    case PICOCALC_SIM_STOP_STACK: return "stack-overflow";
+    case PICOCALC_SIM_STOP_NULL: return "null-pointer";
     default: return "?";
     }
 }
@@ -584,7 +711,7 @@ static const char *kind_word(int kind)
 // The kinds the on and off commands take.
 static int event_kind(const char *word)
 {
-    for (int k = PICOCALC_SIM_STOP_SD_WRITE; k <= PICOCALC_SIM_STOP_FAULT; k++)
+    for (int k = PICOCALC_SIM_STOP_SD_WRITE; k <= PICOCALC_SIM_STOP_NULL; k++)
         if (!strcmp(word, kind_word(k)))
             return k;
     return -1;
@@ -626,6 +753,12 @@ static void command_of(const stop_t *s, char *out, size_t len)
         at = snprintf(out, len, "on net-connect%s%s%s", s->host[0] || s->port ? " " : "", s->host, port);
         break;
     }
+    case PICOCALC_SIM_STOP_STACK:
+        at = snprintf(out, len, "on stack-overflow%s%s", s->expr[0] ? " " : "", s->expr);
+        break;
+    case PICOCALC_SIM_STOP_NULL:
+        at = snprintf(out, len, "on null-pointer");
+        break;
     default:
         at = snprintf(out, len, "on fault");
         break;
@@ -650,18 +783,23 @@ static void sentence(const stop_t *s, char *out, size_t len)
 {
     picocalc_sim_dbg_stop_t d;
     describe(s, &d);
+    char deep[96];
     int at;
     if (s->kind == PICOCALC_SIM_STOP_CODE)
         at = snprintf(out, len, "break %s%s%s", d.what, s->has_if ? " if " : "", s->if_text);
     else if (s->kind == PICOCALC_SIM_STOP_WATCH)
         at = snprintf(out, len, "watch %s, %s", d.what, d.when);
-    else if (s->kind == PICOCALC_SIM_STOP_FAULT)
-        at = snprintf(out, len, "fault on %s", d.what);
+    else if (s->kind == PICOCALC_SIM_STOP_FAULT || s->kind == PICOCALC_SIM_STOP_NULL)
+        at = snprintf(out, len, "%s on %s", kind_word(s->kind), d.what);
+    else if (s->kind == PICOCALC_SIM_STOP_STACK)
+        at = snprintf(out, len, "%s %s%s", kind_word(s->kind), d.what, depths(s, deep, sizeof(deep)));
     else
         at = snprintf(out, len, "%s %s", kind_word(s->kind), d.what);
     char more[96] = "";
     int m = 0;
-    if (s->core >= 0 && s->kind != PICOCALC_SIM_STOP_FAULT)
+    bool core_said = s->kind == PICOCALC_SIM_STOP_FAULT || s->kind == PICOCALC_SIM_STOP_STACK ||
+                     s->kind == PICOCALC_SIM_STOP_NULL;
+    if (s->core >= 0 && !core_said)
         m += snprintf(more + m, sizeof(more) - (size_t)m, ", core %d", s->core);
     if (s->kind != PICOCALC_SIM_STOP_WATCH && s->after)
         m += snprintf(more + m, sizeof(more) - (size_t)m, ", after %u hit%s", (unsigned)s->after,
@@ -957,13 +1095,44 @@ static bool parse_watch(int client, const words_t *w, stop_t *sp, char *out, siz
     return true;
 }
 
+// A stack stop's lowest addresses: the one given, for the core given with it, or else those the
+// firmware's names give for each core the stop applies to.
+static bool stack_limits(stop_t *s, uint32_t lowest, char *out, size_t len)
+{
+    if (s->expr[0]) {
+        if (s->core < 0)
+            return fail(out, len, "Say which core's stack ends at %s: core 0 or core 1.", s->expr);
+        s->limit[s->core] = lowest;
+        if (!lowest)
+            return fail(out, len, "%s", "A stack cannot end at address 0.");
+        return true;
+    }
+    const elf_symbols_t *syms = debug_symbols();
+    for (int core = 0; core < 2; core++)
+        if (s->core < 0 || s->core == core)
+            s->limit[core] = syms->stack_bottom[core];
+    if (s->limit[0] || s->limit[1])
+        return true;
+    if (syms->count)
+        return fail(out, len, "%s",
+                    "The firmware's names give no stack here: __StackBottom or __StackOneBottom is missing, or the "
+                    "stack between it and its top has no size, as core 1's has in firmware that does not start core 1 "
+                    "with multicore_launch_core1. Give the lowest address the stack may use and its core, as in "
+                    "on stack-overflow 0x20081800 core 0.");
+    return fail(out, len, "%s",
+                "Where the stack ends is not known without the firmware's names, __StackBottom and __StackOneBottom: "
+                "load its ELF file with symbols, or give the lowest address the stack may use and its core, as in "
+                "on stack-overflow 0x20081800 core 0.");
+}
+
 static bool parse_on(int client, const words_t *w, stop_t *sp, char *out, size_t len)
 {
     int kind = w->n >= 2 ? event_kind(w->tok[1]) : -1;
     if (kind < 0)
-        return fail(out, len, "%s", "on needs sd-write, sd-read, net-connect or fault.");
+        return fail(out, len, "%s", "on needs sd-write, sd-read, net-connect, fault, stack-overflow or null-pointer.");
     stop_t s = {.kind = kind, .client = client, .addr = 0, .len = UINT32_MAX, .enabled = true, .core = -1};
     int numbers = 0;
+    uint32_t lowest = 0;
     for (int i = 2; i < w->n; i++) {
         char *t = w->tok[i];
         uint32_t v;
@@ -987,12 +1156,18 @@ static bool parse_on(int client, const words_t *w, stop_t *sp, char *out, size_t
                 s.port = (uint16_t)port;
             }
             snprintf(s.host, sizeof(s.host), "%s", t);
+        } else if (kind == PICOCALC_SIM_STOP_STACK && !s.expr[0]) {
+            if (!address(t, &lowest, out, len))
+                return false;
+            snprintf(s.expr, sizeof(s.expr), "%s", t);
         } else {
             return fail(out, len, "on does not know \"%s\".", t);
         }
     }
     if (s.addr > s.len)
         return fail(out, len, "%s", "The first block comes after the last.");
+    if (kind == PICOCALC_SIM_STOP_STACK && !stack_limits(&s, lowest, out, len))
+        return false;
     *sp = s;
     return true;
 }
@@ -1034,6 +1209,11 @@ void debug_stops_resymbol(void)
         t.id = s->id;
         t.hits = s->hits;
         t.spent = s->spent;
+        // What a stack stop has seen still holds while its stacks end where they did.
+        if (!memcmp(t.limit, s->limit, sizeof(t.limit))) {
+            memcpy(t.low, s->low, sizeof(t.low));
+            memcpy(t.below, s->below, sizeof(t.below));
+        }
         *s = t;
     }
     changed();
@@ -1062,7 +1242,8 @@ static bool cmd_off(int client, const words_t *w, char *out, size_t len, int kin
         one = "breakpoint";
         many = "breakpoints";
     } else if (!all && (w->n < 2 || (kind = event_kind(w->tok[1])) < 0)) {
-        return fail(out, len, "%s", "off needs sd-write, sd-read, net-connect, fault or all.");
+        return fail(out, len, "%s",
+                    "off needs sd-write, sd-read, net-connect, fault, stack-overflow, null-pointer or all.");
     }
     bool by_addr = !all && (kind == PICOCALC_SIM_STOP_WATCH || kind == PICOCALC_SIM_STOP_CODE);
     int gone = 0;

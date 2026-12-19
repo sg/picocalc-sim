@@ -898,6 +898,8 @@ static void exception_entry(cpu_t *c, unsigned n, bool to_secure, uint32_t ret)
     c->control &= ~(4u | CONTROL_SFPA);
     set_active(c, n, to_secure, true);
     c->r[13] = *sp_slot(c, to_secure, false);
+    if (unlikely(c->r[13] < c->sp_floor))
+        debug_stack_low(c, true);
     c->excl_valid = false;
     c->fault = false;
     c->fault_exc = 0;
@@ -2369,6 +2371,8 @@ static inline __attribute__((always_inline)) void step(cpu_t *c)
         take_flagged_fault(c, pc, it);
         return;
     }
+    if (unlikely(c->r[13] < c->sp_floor))
+        debug_stack_low(c, false);
     if (it && c->itstate == it)
         it_advance(c);
 }

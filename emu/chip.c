@@ -734,7 +734,8 @@ uint16_t bus_fetch16_slow(cpu_t *c, uint32_t addr)
 {
     chip_t *m = c->m;
     bool ok = true;
-    if ((addr >> 28) == 1 || (addr >> 28) == 2) {
+    // The boot ROM's page is only out of the tables while a null pointer stop watches its reads.
+    if ((addr >> 28) <= 2) {
         uint32_t v = mem_read(m, c, addr, 2, false, &ok);
         if (ok)
             return (uint16_t)v;

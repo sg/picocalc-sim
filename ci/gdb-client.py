@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Debugs tests/gdb over picocalc-sim's GDB server as GDB would, and exits nonzero at the first
 thing that goes wrong: halting on attach and on request, a breakpoint, a step, write and read
-watchpoints, the names monitor uses, a breakpoint with a condition and a fault stop set with
-monitor, the calls monitor backtrace finds, the profile monitor profile takes, memory and register
-access through each core, stopping at the firmware's BKPT and stepping past it, programming flash,
-and a reset that halts at the boot ROM's reset vector.
+watchpoints, the names monitor uses, a breakpoint with a condition and fault, stack overflow and
+null pointer stops set with monitor, the calls monitor backtrace finds, the profile monitor profile
+takes, memory and register access through each core, stopping at the firmware's BKPT and stepping
+past it, programming flash, and a reset that halts at the boot ROM's reset vector.
 
     ci/gdb-client.py PORT ELF
 """
@@ -209,6 +209,16 @@ def main():
     g.console = ""
     check(g.ask("qRcmd," + b"stops".hex()) == "OK" and "fault on any core; halts" in g.console,
           "monitor stops: " + g.console.strip())
+    g.console = ""
+    check(g.ask("qRcmd," + b"on stack-overflow core 0 log".hex()) == "OK" and "Added" in g.console,
+          "monitor on stack-overflow: " + g.console.strip())
+    g.console = ""
+    check(g.ask("qRcmd," + b"on null-pointer once".hex()) == "OK" and "Added" in g.console,
+          "monitor on null-pointer: " + g.console.strip())
+    g.console = ""
+    check(g.ask("qRcmd," + b"stops".hex()) == "OK" and "stack-overflow core 0 below" in g.console and
+          "null-pointer on any core or DMA, once; halts" in g.console,
+          "monitor stops with a stack overflow and a null pointer stop: " + " / ".join(g.console.strip().splitlines()))
     check(g.ask("qRcmd," + b"off all".hex()) == "OK", "monitor off all")
 
     # main keeps sleep_ms's argument in r0 across the call to count, so r0 goes back as it was.

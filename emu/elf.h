@@ -28,6 +28,9 @@ typedef struct elf_symbols {
     size_t nfdes;
     // Where main is, with a size of 0 when there is none, kept for the call stack to end at.
     uint32_t main_at, main_size;
+    // The lowest address of each core's stack as the SDK's linker script gives it, or 0 where it
+    // gives none or a stack of no size, as it does for core 1 in firmware that never starts it.
+    uint32_t stack_bottom[2];
 } elf_symbols_t;
 
 // Returns false, with none kept, for a file that is not an ELF or has no function symbols.

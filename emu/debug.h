@@ -81,10 +81,12 @@ bool debug_register_id(const char *name, int *id);
 //   on sd-write|sd-read [<first block> [<last block>]]
 //   on net-connect [<host>][:<port>]
 //   on fault
+//   on stack-overflow [<the lowest address of the stack of the core given with it>]
+//   on null-pointer
 // each followed by any of: log, halt, once, disabled, after <hits>, and except for the SD card and
 // network, core 0|1. Then:
 //   clear <address>      unwatch <variable or address>|all
-//   off sd-write|sd-read|net-connect|fault|all
+//   off sd-write|sd-read|net-connect|fault|stack-overflow|null-pointer|all
 //   remove <id>          enable|disable <id>|all
 //   stops                events [<file>]
 //   symbols [<ELF file>] (loads the names the commands use, as debug_load_symbols does)
@@ -114,6 +116,9 @@ void debug_stop_reason_clear(void);
 struct chip;
 void debug_stops_pages(struct chip *m);
 void debug_watch_access(struct chip *m, cpu_t *c, uint32_t addr, int size, uint32_t v, bool write);
+// For a core whose sp an instruction, or with entry an exception's frame, has just lowered to
+// below its sp_floor.
+void debug_stack_low(cpu_t *c, bool entry);
 // A core has stopped at one of GDB's breakpoints, for the list of events.
 void debug_breakpoint_hit(cpu_t *c, uint32_t pc);
 // A core has reached the address of one or more code stops: they count and log the hit when their

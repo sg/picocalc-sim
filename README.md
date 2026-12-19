@@ -507,6 +507,22 @@ Besides breakpoints on code, the machine can halt, or only log, when one of thes
   names ending in it: `example.com` matches `www.example.com`.
 - **Fault**: a core takes a fault, saying which (a BusFault escalated to HardFault, for one) and
   why, or locks up.
+- **Stack overflow**: a core's stack pointer goes below the lowest address of its stack, which on
+  the device usually just overwrites whatever lies below. With the firmware's names loaded the
+  lowest addresses are the ones it was linked with, `__StackBottom` for core 0 and
+  `__StackOneBottom` for core 1, which the Pico SDK sets from `PICO_STACK_SIZE` and
+  `PICO_CORE1_STACK_SIZE`; otherwise, or for a stack placed elsewhere, give the address and the
+  core. It reports the instruction that took the stack pointer below, or the exception whose saved
+  registers did, such as `core 0's stack overflowed: sp went to 200817f0, 16 bytes below its lowest
+  address 20081800, by 100001e0 (descend)`, and reports again only once the stack has come back and
+  overflowed anew; the list shows how far below each core has been. It watches the main stack, so
+  the stacks an RTOS gives its tasks are not covered.
+- **Null pointer**: something outside the boot ROM reads or writes in the first 4 KB of memory.
+  Address 0 is the boot ROM, so on the device reading through a null pointer returns ROM bytes
+  rather than faulting. Reads of the ROM's header at `10` to `1f`, which is how firmware finds the
+  ROM's functions, are left out, as is everything the ROM's own code reads, so a null pointer handed
+  to the ROM's `memcpy` is not seen. The boot ROM's code runs more slowly while this stop is set,
+  which firmware on the Pico that uses the ROM's floating point will show.
 
 Any of them can be kept to one core, can let a number of hits go by before it acts, can take
 itself away once it has halted or logged, and can be turned off and on again.
@@ -549,6 +565,8 @@ watch VARIABLE|ADDRESS [LENGTH] [write|read|access] [changes|=VALUE]
 on sd-write|sd-read [FIRST [LAST]]
 on net-connect [HOST][:PORT]
 on fault
+on stack-overflow [LOWEST ADDRESS]
+on null-pointer
 ```
 
 each followed by any of `log`, `halt`, `once`, `disabled`, `after HITS` and, except for the SD card
@@ -556,7 +574,7 @@ and network, `core 0` or `core 1`; and
 
 ```
 clear ADDRESS|all        unwatch VARIABLE|ADDRESS|all
-off sd-write|sd-read|net-connect|fault|all
+off sd-write|sd-read|net-connect|fault|stack-overflow|null-pointer|all
 remove N                 enable N|all           disable N|all
 stops                    events [FILE]          symbols [FILE]
 print MESSAGE            backtrace [CORE]
@@ -1064,6 +1082,21 @@ counted at the WFE core 0 sleeps at, that samples at a call or a return have the
 when the instruction started, and that a call that ends its function still has that function as
 the caller; and checks that sampling goes on through a restart, and that a UF2 with no ELF file is
 profiled by address and gets its names when the ELF file is loaded afterwards.
+
+`tests/guards` takes the stack pointer below the lowest address of its stack in each way firmware
+can: an interrupt's saved registers, each kind of instruction that lowers the stack pointer (four
+on the Pico, eleven on the Pico 2), a function with a frame larger than the stack and calls that go too
+deep on each core; and it reads and writes through a null pointer, after reading the boot ROM's
+header and a ROM address past the first 4 KB as firmware may. `ci/guards-test.sh` runs it on the
+Pico 2 and the Pico and checks that with both stops logging the machine ends up exactly as it does
+without them, by comparing a dump of the whole machine; that each overflow is reported once, at its
+instruction and with how far below it went, and the null pointer accesses with their addresses and
+values; that a call that stays inside the stack, a push that ends at its lowest address, a push far
+below it and a push by a thread on the process stack are not reported, nor the reads of the ROM;
+that an instruction stepped into an overflow is reported; that a stop set to halt stops its core at
+the instruction, with the calls that led there; that a UF2 with no ELF file needs the stack's lowest
+address and is then reported the same; that the stops go on after a restart; and what the commands
+refuse.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

@@ -247,7 +247,7 @@ bool elf_symbols_load(const char *path, elf_symbols_t *out)
     FILE *f = open_elf(path, h);
     if (!f)
         return false;
-    uint32_t shoff = rd32le(h + 32);
+    uint32_t shoff = rd32le(h + 32), stack_end[4] = {0};
     unsigned shentsize = rd16le(h + 46), shnum = rd16le(h + 48);
     for (unsigned i = 0; shentsize >= 40 && i < shnum; i++) {
         uint8_t sh[40], strsh[40];
@@ -271,6 +271,11 @@ bool elf_symbols_load(const char *path, elf_symbols_t *out)
             const uint8_t *s = table + e;
             uint32_t name = rd32le(s), value = rd32le(s + 4), sz = rd32le(s + 8);
             unsigned type = s[12] & 0xf, bind = s[12] >> 4;
+            // The linker script's own symbols have no type, so they are not among the names kept.
+            static const char *const ends[] = {"__StackBottom", "__StackOneBottom", "__StackTop", "__StackOneTop"};
+            for (int i = 0; i < 4 && name < strsize; i++)
+                if (!strcmp(out->names + name, ends[i]))
+                    stack_end[i] = value;
             // Functions written in assembly, as the SDK's exception handlers and float routines are,
             // often have no size.
             if ((type != STT_FUNC && type != STT_OBJECT) || (!sz && type != STT_FUNC) || name >= strsize ||
@@ -287,6 +292,8 @@ bool elf_symbols_load(const char *path, elf_symbols_t *out)
         free(table);
         break;
     }
+    for (int core = 0; core < 2; core++)
+        out->stack_bottom[core] = stack_end[core] != stack_end[2 + core] ? stack_end[core] : 0;
     if (out->functions)
         load_frames(f, h, out);
     fclose(f);

@@ -137,6 +137,9 @@ struct cpu {
     // The address of the instruction running, which a data watch reports as the one that made the
     // access; r15 already holds the next one's by then.
     uint32_t cur_pc;
+    // An instruction or an exception's frame that takes sp below this calls debug_stack_low: 0
+    // with no stack stop on this core.
+    uint32_t sp_floor;
 
     chip_t *m;
 };

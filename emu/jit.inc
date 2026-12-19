@@ -1710,6 +1710,24 @@ static int emit_inline(int k, const dop_t *d, int *taken_extra)
     int sys = emit_system(k, d);
     if (sys >= 0)
         return sys;
+    dop_fn plain = sp_plain(fn);
+    if (plain) {
+        // Native code does the plain form unless a debugger has set a floor for sp, when the
+        // handler runs and looks at how low sp went.
+        uint8_t *mark = J.p;
+        int fixmark = nfix, gen1 = K.l_gen1[k];
+        alu_mi(0, ALU_CMP, xm(RBX, CO(sp_floor)), 0);
+        jcc_l(CC_NE, lab(&K.l_gen1[k]));
+        dop_t t = *d;
+        t.fn = plain;
+        int st = emit_inline(k, &t, taken_extra);
+        if (st < 0) {
+            J.p = mark;
+            nfix = fixmark;
+            K.l_gen1[k] = gen1;
+        }
+        return st;
+    }
     if (fn == h_ldst_single)
         return emit_ldst_single(k, d);
     if (fn == h_ldm_stm)
@@ -1849,6 +1867,14 @@ static int emit_inline(int k, const dop_t *d, int *taken_extra)
         mov_mr(0, RG(d->rd), RAX);
         return 1;
     }
+    if (fn == h_mov_hi_sp) {
+        // Below a debugger's floor for sp the handler does it, and tells the debugger.
+        mov_rm(0, RAX, RG(d->rm));
+        alu_rm(0, ALU_CMP, RAX, xm(RBX, CO(sp_floor)));
+        jcc_l(CC_B, lab(&K.l_gen1[k]));
+        mov_mr(0, RG(13), RAX);
+        return 1;
+    }
     if (fn == h_set_const) {
         mov_mi(RG(d->rd), d->imm);
         return 1;
@@ -1859,7 +1885,16 @@ static int emit_inline(int k, const dop_t *d, int *taken_extra)
         return 1;
     }
     if (fn == h_adjust_sp) {
-        alu_mi(0, ALU_ADD, RG(13), (int32_t)d->imm);
+        if ((int32_t)d->imm >= 0) {
+            alu_mi(0, ALU_ADD, RG(13), (int32_t)d->imm);
+            return 1;
+        }
+        // Below a debugger's floor for sp the handler does it, and tells the debugger.
+        mov_rm(0, RAX, RG(13));
+        alu_ri(0, ALU_ADD, RAX, (int32_t)d->imm);
+        alu_rm(0, ALU_CMP, RAX, xm(RBX, CO(sp_floor)));
+        jcc_l(CC_B, lab(&K.l_gen1[k]));
+        mov_mr(0, RG(13), RAX);
         return 1;
     }
     if (fn == h_extend) {
@@ -1966,6 +2001,8 @@ static int emit_inline(int k, const dop_t *d, int *taken_extra)
         unsigned n = d->rm;
         mov_rm(0, RAX, RG(13));
         alu_ri(0, ALU_SUB, RAX, (int32_t)(4 * n));
+        alu_rm(0, ALU_CMP, RAX, xm(RBX, CO(sp_floor)));
+        jcc_l(CC_B, lab(&K.l_gen1[k]));
         mov_rr(0, R8, RAX);
         emit_page(k, MO(wpage), 3, 4 * n);
         mov_mr(0, RG(13), R8);

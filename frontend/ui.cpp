@@ -3432,8 +3432,8 @@ void debugger_peripherals()
     ImGui::EndChild();
 }
 
-const char *const stop_kinds[] = {"Code breakpoint", "Data watch", "SD card write", "SD card read", "Network connect",
-                                  "Fault"};
+const char *const stop_kinds[] = {"Code breakpoint", "Data watch",     "SD card write", "SD card read",
+                                  "Network connect", "Fault",          "Stack overflow", "Null pointer"};
 
 // Composes the command for what the form holds and adds the stop.
 void debugger_add_stop()
@@ -3446,7 +3446,7 @@ void debugger_add_stop()
     std::string first = trim(dbgw.add_first), last = trim(dbgw.add_last), after = trim(dbgw.add_after);
     // The options every kind takes; a breakpoint's log goes last, as it takes the rest of the line.
     std::string opts;
-    bool on_core = dbgw.add_kind == 0 || dbgw.add_kind == 1 || dbgw.add_kind == 5;
+    bool on_core = dbgw.add_kind == 0 || dbgw.add_kind == 1 || dbgw.add_kind >= 5;
     if (on_core && dbgw.add_core)
         opts += " core " + std::to_string(dbgw.add_core - 1);
     if (!after.empty())
@@ -3496,6 +3496,12 @@ void debugger_add_stop()
     }
     case 5:
         debugger_stop_command("on fault%s", opts.c_str());
+        break;
+    case 6:
+        debugger_stop_command("on stack-overflow %s%s", where.c_str(), opts.c_str());
+        break;
+    case 7:
+        debugger_stop_command("on null-pointer%s", opts.c_str());
         break;
     }
 }
@@ -3569,6 +3575,20 @@ void debugger_add_form()
         ImGui::SetNextItemWidth(5 * em);
         ImGui::InputTextWithHint("##len", "port", &dbgw.add_len, ImGuiInputTextFlags_CharsDecimal);
         break;
+    case 6:
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(18 * em);
+        ImGui::InputTextWithHint("##where", "lowest address (from names)", &dbgw.add_where);
+        tip("Halts or logs when a core's stack pointer goes below the lowest address of its stack. Leave this "
+            "empty for the ends the firmware was linked with, __StackBottom and __StackOneBottom, which need its "
+            "names; or give the lowest address the stack may use, such as 20081800, and choose its core");
+        break;
+    case 7:
+        ImGui::SameLine();
+        ImGui::TextDisabled("a read or write in the first 4 KB of memory");
+        tip("Address 0 is the boot ROM, so reading through a null pointer goes unnoticed on the device. What the "
+            "ROM's own code reads, and reads of the ROM's header at 10 to 1f that find its functions, are left out");
+        break;
     }
     int action = dbgw.add_log;
     ImGui::SetNextItemWidth(5 * em);
@@ -3583,7 +3603,7 @@ void debugger_add_form()
             "r1 points to and {r0:c} a character; any expression goes in the braces, such as {counter} or "
             "{*(sp + 4):x}");
     }
-    if (dbgw.add_kind == 0 || dbgw.add_kind == 1 || dbgw.add_kind == 5) {
+    if (dbgw.add_kind == 0 || dbgw.add_kind == 1 || dbgw.add_kind >= 5) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(8.5f * em);
         ImGui::Combo("##core", &dbgw.add_core, "Either core\0Core 0\0Core 1\0");
@@ -3625,7 +3645,8 @@ void debugger_breakpoints()
         ImGui::TableSetupColumn("Hits");
         ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
-        static const char *const kinds[] = {"Breakpoint", "Watch", "SD write", "SD read", "Connect", "Fault"};
+        static const char *const kinds[] = {"Breakpoint", "Watch", "SD write", "SD read",
+                                            "Connect",    "Fault", "Stack",    "Null"};
         const picocalc_sim_dbg_stop_t *gone = nullptr, *toggled = nullptr;
         for (size_t i = 0; i < dbgw.stops.size(); i++) {
             const picocalc_sim_dbg_stop_t &s = dbgw.stops[i];
@@ -3641,7 +3662,8 @@ void debugger_breakpoints()
             if (ImGui::BeginPopupContextItem("stop")) {
                 if (s.kind == PICOCALC_SIM_STOP_CODE && ImGui::MenuItem("Show in Code"))
                     debugger_show_code(s.addr);
-                if (s.kind == PICOCALC_SIM_STOP_WATCH && ImGui::MenuItem("Show in Memory"))
+                bool at_memory = s.kind == PICOCALC_SIM_STOP_WATCH || s.kind == PICOCALC_SIM_STOP_STACK;
+                if (at_memory && ImGui::MenuItem("Show in Memory"))
                     debugger_show_memory(s.addr);
                 if (ImGui::MenuItem(s.enabled ? "Disable" : "Enable"))
                     toggled = &s;

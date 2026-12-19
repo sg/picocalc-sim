@@ -236,6 +236,10 @@ debug on sd-write 10 20 once
 debug on sd-read 7
 debug on net-connect example.com:80 disabled
 debug on fault core 0 log
+debug on stack-overflow core 0 after 1
+debug on stack-overflow main+0x20001000 core 1 log
+debug on null-pointer core 1 once
+debug on stack-overflow core 1
 debug stops
 debug symbols $elf
 debug stops
@@ -245,7 +249,9 @@ timeout 60 "$picocalc_sim" --headless --flash none --no-card --board "$board" --
     ${PICOCALC_SIM_ROM:+--rom "$PICOCALC_SIM_ROM"} --script "$work/again.pcs" "$elf" >"$work/again-out.log" 2>"$work/again.log"
 tr -d '\r' <"$work/again.log" | sed -n 's/^\[picocalc-sim\] \([0-9][0-9]*: .*\)/\1/p' >"$work/again.txt"
 check "setting the stops again from their commands changed them: $(cat "$work/again.txt")" \
-    '[ "$(wc -l <"$work/again.txt")" -eq 16 ] && [ "$(sed -n 1,8p "$work/again.txt")" = "$(sed -n 9,16p "$work/again.txt")" ]'
+    '[ "$(wc -l <"$work/again.txt")" -eq 22 ] && [ "$(sed -n 1,11p "$work/again.txt")" = "$(sed -n 12,22p "$work/again.txt")" ]'
+check "a stack stop was set on core 1, whose stack this firmware's names give no size" \
+    'tr -d "\r" <"$work/again.log" | grep -q "debug on stack-overflow core 1: The firmware.s names give no stack here"'
 
 if [ -n "$ftpserver" ]; then
     mkdir "$work/card"
