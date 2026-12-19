@@ -4,6 +4,7 @@
 
 #include "chip.h"
 #include "debug.h"
+#include "history.h"
 
 chip_t *g_chip;
 
@@ -895,6 +896,7 @@ void chip_init(chip_t *m, const board_info_t *b)
         memcpy(m->rom + ROM_SIZE, m->rom, ROM_SIZE);
     }
     m->now = 0;
+    history_attach(m);
 }
 
 void chip_free(chip_t *m)

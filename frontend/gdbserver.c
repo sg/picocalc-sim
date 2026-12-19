@@ -360,7 +360,7 @@ static void monitor(const char *hex)
                !strncmp(cmd, "remove ", 7) || !strncmp(cmd, "enable ", 7) || !strncmp(cmd, "disable ", 8) ||
                !strcmp(cmd, "stops") || !strncmp(cmd, "events", 6) || !strncmp(cmd, "symbols", 7) ||
                !strncmp(cmd, "print ", 6) || !strncmp(cmd, "backtrace", 9) || !strncmp(cmd, "bt", 2) ||
-               !strncmp(cmd, "profile", 7)) {
+               !strncmp(cmd, "profile", 7) || !strncmp(cmd, "history", 7)) {
         static char out[3800];
         debug_stop_command(DEBUG_GDB, cmd, out, sizeof(out) - 2);
         size_t n = strlen(out);
@@ -378,7 +378,9 @@ static void monitor(const char *hex)
             "for the names these commands use; print <message>, with values in braces as a log message has "
             "them; backtrace [core], the calls as the simulator finds them; profile start [calls] [every "
             "<microseconds>], profile stop, profile clear, profile [functions], profile write <file>, "
-            "profile folded <file>\n");
+            "profile folded <file>; history on, history off, history clear, history [instructions] [core "
+            "0|1], the instructions each core ran last, with write <file> or full <file> after it to "
+            "write them to a file\n");
     }
     reply("OK");
 }

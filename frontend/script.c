@@ -20,12 +20,12 @@
 //   debug set <variable or register> [=] <value>, debug wait [ms],
 //   debug dump <file> [<address> <length>]
 //   debug break|clear|watch|unwatch|on|off|remove|enable|disable|stops|events|symbols|print|
-//         backtrace|profile ...
+//         backtrace|profile|history ...
 //                        (does what the Debugger window does; addresses and values are expressions
 //                        as emu/expr.h describes, so &counter is a variable's address and counter
 //                        its value; the stop commands are those emu/debug.h lists, and print,
-//                        backtrace, stops, and events, symbols or profile with no file, write to
-//                        the log)
+//                        backtrace, stops, and events, symbols, profile or history with no file,
+//                        write to the log)
 // type, usb send and uart0/uart1 send take the rest of the line with C escapes (\n \r \t \e \b \\);
 // key takes chords such as ctrl+c, shift+up, brk or f6.
 
@@ -159,7 +159,8 @@ static void debug_command(int lineno, char *s)
     } else if (!strcmp(s, "break") || !strcmp(s, "clear") || !strcmp(s, "watch") || !strcmp(s, "unwatch") ||
                !strcmp(s, "on") || !strcmp(s, "off") || !strcmp(s, "remove") || !strcmp(s, "enable") ||
                !strcmp(s, "disable") || !strcmp(s, "stops") || !strcmp(s, "events") || !strcmp(s, "symbols") ||
-               !strcmp(s, "print") || !strcmp(s, "backtrace") || !strcmp(s, "bt") || !strcmp(s, "profile")) {
+               !strcmp(s, "print") || !strcmp(s, "backtrace") || !strcmp(s, "bt") || !strcmp(s, "profile") ||
+               !strcmp(s, "history")) {
         char line[512];
         static char out[16384];
         snprintf(line, sizeof(line), "%s %s", s, arg);
@@ -168,7 +169,8 @@ static void debug_command(int lineno, char *s)
             return;
         }
         if (!strcmp(s, "stops") || !strcmp(s, "print") || (!strcmp(s, "events") && !*arg) ||
-            (!strcmp(s, "symbols") && !*arg) || !strcmp(s, "backtrace") || !strcmp(s, "bt") || !strcmp(s, "profile"))
+            (!strcmp(s, "symbols") && !*arg) || !strcmp(s, "backtrace") || !strcmp(s, "bt") || !strcmp(s, "profile") ||
+            !strcmp(s, "history"))
             for (char *l = out, *nl; *l; l = nl + 1) {
                 if (!(nl = strchr(l, '\n')))
                     nl = l + strlen(l) - 1;

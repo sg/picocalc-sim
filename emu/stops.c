@@ -8,6 +8,7 @@
 #include "debug.h"
 #include "elf.h"
 #include "expr.h"
+#include "history.h"
 #include "profile.h"
 #include "picocalc-sim/debugger.h"
 #include "picocalc-sim/sim.h"
@@ -1458,6 +1459,15 @@ bool debug_stop_command(int client, const char *line, char *out, size_t outlen)
         if (w.n > 2)
             text_of(&w, 2, w.n, file, sizeof(file));
         ok = profile_command(w.n - 1, w.tok + 1, file, out, outlen);
+    } else if (!strcmp(c, "history")) {
+        // The file is all that follows write or full, since its path can have spaces in it.
+        char file[512] = "";
+        int last = 1;
+        while (last < w.n && strcmp(w.tok[last], "write") && strcmp(w.tok[last], "full"))
+            last++;
+        if (last + 1 < w.n)
+            text_of(&w, last + 1, w.n, file, sizeof(file));
+        ok = history_command(last < w.n ? last : w.n - 1, w.tok + 1, file, out, outlen);
     } else {
         ok = fail(out, outlen, "There is no stop command \"%s\".", c);
     }

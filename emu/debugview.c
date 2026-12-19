@@ -713,7 +713,7 @@ static const char *irq_name(chip_t *m, int irq)
     return irq < (int)(sizeof(rp2350_irqs) / sizeof(rp2350_irqs[0])) ? rp2350_irqs[irq] : "spare";
 }
 
-static const char *exc_name(chip_t *m, unsigned n, char *buf, size_t len)
+const char *debug_exception_name(chip_t *m, unsigned n, char *buf, size_t len)
 {
     static const char *const names[16] = {"Thread",   "Reset",    "NMI", "HardFault", "MemManage", "BusFault",
                                           "UsageFault", "SecureFault", "",   "",          "",          "SVCall",
@@ -748,7 +748,7 @@ static void view_cores(chip_t *m, rows_t *r)
         sym_note(r, c->r[15]);
         row(r, 1, "Mode", "%s", c->ipsr ? "Handler" : "Thread");
         if (c->ipsr)
-            note(r, "%s", exc_name(m, c->ipsr, buf, sizeof(buf)));
+            note(r, "%s", debug_exception_name(m, c->ipsr, buf, sizeof(buf)));
         if (c->v8)
             row(r, 1, "Security", "%s", c->ns ? "Non-secure" : "Secure");
         row(r, 1, "Privilege", "%s", cpu_privileged(c) ? "privileged" : "unprivileged");
@@ -765,7 +765,7 @@ static void view_cores(chip_t *m, rows_t *r)
         row(r, 1, "Active", "%s", "");
         for (unsigned n = 1; n < MAX_EXC; n++)
             if ((c->active[n / 32] >> (n % 32)) & 1)
-                item(r, "%s", exc_name(m, n, buf, sizeof(buf)));
+                item(r, "%s", debug_exception_name(m, n, buf, sizeof(buf)));
         if (c->active_ns)
             item(r, "Non-secure %08x", c->active_ns);
         none_if_empty(r);

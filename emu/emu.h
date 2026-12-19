@@ -143,6 +143,10 @@ struct cpu {
     // An instruction or an exception's frame that takes sp below this calls debug_stack_low: 0
     // with no stack stop on this core.
     uint32_t sp_floor;
+    // Where the core writes a record each time it starts on a stretch of code, and how many it
+    // has written, for emu/history.h: NULL while no history is kept.
+    uint32_t *hist;
+    uint32_t hist_n;
 };
 
 void cpu_reset(cpu_t *c);

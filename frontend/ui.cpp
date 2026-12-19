@@ -136,9 +136,12 @@ enum pick_kind {
     PICK_SYMBOLS,
     PICK_PROFILE,
     PICK_PROFILE_FOLDED,
+    PICK_HISTORY,
+    PICK_HISTORY_FULL,
 };
 void debugger_load_symbols(const char *path);
 void debugger_save_profile(const char *path, bool folded);
+void debugger_save_history(const char *path, bool full);
 void files_open(const char *path);
 void files_add(std::vector<std::string> paths);
 void files_extract_to(const char *host_dir);
@@ -482,6 +485,8 @@ void chose(int kind, const char *path)
     case PICK_SYMBOLS: debugger_load_symbols(path); break;
     case PICK_PROFILE: debugger_save_profile(path, false); break;
     case PICK_PROFILE_FOLDED: debugger_save_profile(path, true); break;
+    case PICK_HISTORY: debugger_save_history(path, false); break;
+    case PICK_HISTORY_FULL: debugger_save_history(path, true); break;
     }
 }
 
@@ -530,6 +535,8 @@ const char *pick_title(int kind)
     case PICK_SYMBOLS: return "The firmware's ELF file, for its names";
     case PICK_PROFILE: return "Text file to save the profile to";
     case PICK_PROFILE_FOLDED: return "Text file to save the samples and their callers to";
+    case PICK_HISTORY: return "Text file to save the history to";
+    case PICK_HISTORY_FULL: return "Text file to save every instruction of the history to";
     }
     return "";
 }
@@ -551,7 +558,8 @@ SDL_Window *dialog_parent(int kind);
 // The file choices made in the Debugger window, whose dialogs and prompts belong to its window.
 bool debugger_pick(int kind)
 {
-    return kind == PICK_SYMBOLS || kind == PICK_PROFILE || kind == PICK_PROFILE_FOLDED;
+    return kind == PICK_SYMBOLS || kind == PICK_PROFILE || kind == PICK_PROFILE_FOLDED || kind == PICK_HISTORY ||
+           kind == PICK_HISTORY_FULL;
 }
 
 void pick(int kind)
@@ -591,7 +599,9 @@ void pick(int kind)
     case PICK_FILES_FILL: SDL_ShowOpenFolderDialog(dialog_done, ud, parent, nullptr, false); break;
     case PICK_SYMBOLS: SDL_ShowOpenFileDialog(dialog_done, ud, parent, elf, 2, nullptr, false); break;
     case PICK_PROFILE:
-    case PICK_PROFILE_FOLDED: SDL_ShowSaveFileDialog(dialog_done, ud, parent, text, 2, nullptr); break;
+    case PICK_PROFILE_FOLDED:
+    case PICK_HISTORY:
+    case PICK_HISTORY_FULL: SDL_ShowSaveFileDialog(dialog_done, ud, parent, text, 2, nullptr); break;
     }
 }
 
@@ -2562,9 +2572,17 @@ struct debugger_t {
     bool prof_calls = false, prof_mine = false;
     int prof_every = 1;
     std::string prof_filter;
+    // The execution history as last read and when, the History tab's rows with the core and the
+    // count of instructions they were read for, whether the list should go to its newest row, and
+    // whether the window turned the recording on, which closing it then turns off.
+    picocalc_sim_dbg_history_t hist{};
+    std::vector<picocalc_sim_dbg_history_row_t> hist_rows;
+    uint64_t hist_ns = 0, hist_count = ~0ull;
+    int hist_core = -1;
+    bool hist_bottom = false, hist_mine = false;
 } dbgw;
 
-enum { TAB_CODE, TAB_MEMORY, TAB_PERIPHERALS, TAB_BREAKPOINTS, TAB_WATCH, TAB_PROFILE };
+enum { TAB_CODE, TAB_MEMORY, TAB_PERIPHERALS, TAB_BREAKPOINTS, TAB_WATCH, TAB_PROFILE, TAB_HISTORY };
 
 const char *const watch_formats[] = {"Decimal and hex", "Hex", "Decimal", "Signed", "Character", "Float", "String"};
 // The format each of those passes to picocalc_sim_dbg_format; a shows decimal with hex after.
@@ -4107,6 +4125,127 @@ void debugger_profile()
                    "with no names is listed by address, 256 bytes to a row.");
 }
 
+void debugger_save_history(const char *path, bool full)
+{
+    char out[4096 + 64];
+    if (picocalc_sim_dbg_command((std::string(full ? "history full " : "history write ") + path).c_str(), out, sizeof(out)))
+        dbgw.message.clear();
+    else
+        dbgw.message = out;
+}
+
+void debugger_history()
+{
+    // The instructions listed, and the most rows read for them with their notes and repeats.
+    enum { LINES = 2000, ROWS = 4000 };
+    float em = ImGui::GetFontSize();
+    // Reading the history holds the machine up for a moment, so while it runs that is done once a second.
+    uint64_t now = picocalc_sim_mono_ns();
+    if (dbgw.hist_count == ~0ull || dbgw.hist_core != dbgw.core ||
+        now - dbgw.hist_ns > (dbgw.st.halted ? 100000000ull : 1000000000ull)) {
+        bool was = dbgw.hist.on;
+        picocalc_sim_dbg_history(&dbgw.hist);
+        dbgw.hist_ns = now;
+        uint64_t kept = dbgw.hist.kept[dbgw.core];
+        if (kept != dbgw.hist_count || dbgw.hist_core != dbgw.core || was != dbgw.hist.on) {
+            dbgw.hist_rows.resize(kept ? ROWS : 0);
+            if (kept)
+                dbgw.hist_rows.resize((size_t)picocalc_sim_dbg_history_rows(dbgw.core, LINES, dbgw.hist_rows.data(), ROWS));
+            dbgw.hist_count = kept;
+            dbgw.hist_core = dbgw.core;
+            dbgw.hist_bottom = true;
+        }
+    }
+    const picocalc_sim_dbg_history_t &h = dbgw.hist;
+    if (ImGui::Button(h.on ? "Stop" : "Start")) {
+        if (h.on)
+            debugger_stop_command("history off");
+        else
+            dbgw.hist_mine = debugger_stop_command("history on");
+        dbgw.hist_count = ~0ull;
+    }
+    tip("Records every instruction each core runs until it is stopped, so that after a halt the instructions that "
+        "led there can be read here. The machine runs as it does without it, but slower: about a third slower in a "
+        "tight loop, and a little over half as fast in code that goes many ways, as an interpreter's does");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!h.kept[0] && !h.kept[1]);
+    if (ImGui::Button("Clear")) {
+        debugger_stop_command("history clear");
+        dbgw.hist_count = ~0ull;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save..."))
+        pick(PICK_HISTORY);
+    tip("Writes all that is kept for both cores to a text file, laid out as it is here");
+    ImGui::SameLine();
+    if (ImGui::Button("Save in full..."))
+        pick(PICK_HISTORY_FULL);
+    tip("Writes the last million instructions of each core to a text file one after another, with what repeated "
+        "written out each time it ran, which is the form to compare two runs in");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (h.kept[dbgw.core])
+        ImGui::Text("Core %d: %llu instructions kept%s.", dbgw.core, (unsigned long long)h.kept[dbgw.core],
+                    h.on ? " so far" : "");
+    else
+        ImGui::TextDisabled(h.on ? "Core %d: nothing recorded yet." : "Core %d: nothing recorded.", dbgw.core);
+    if (dbgw.hist_rows.empty()) {
+        note(h.on ? "Recording. What the core shown runs is listed here once it has run something."
+                  : "Start records every instruction each core runs. After a halt, the last ones the core shown ran are "
+                    "listed here, the newest last, with exceptions marked where they were taken and a loop listed once "
+                    "with how many times it ran.");
+        return;
+    }
+    float line = ImGui::GetTextLineHeightWithSpacing();
+    ImGui::BeginChild("history", ImVec2(0, -2.5f * line), ImGuiChildFlags_Borders);
+    const ImVec4 amber(1.0f, 0.8f, 0.3f, 1.0f);
+    float bar = 0.6f * em, addr_x = 4 * bar + 0.5f * em, text_x = addr_x + 6 * em, where_x = text_x + 22 * em;
+    ImGuiListClipper clip;
+    clip.Begin((int)dbgw.hist_rows.size());
+    while (clip.Step())
+        for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
+            const picocalc_sim_dbg_history_row_t &r = dbgw.hist_rows[(size_t)i];
+            bool count = r.kind == PICOCALC_SIM_HISTORY_REPEAT;
+            int bars = std::min(r.depth, count ? 3 : 4);
+            ImGui::PushID(i);
+            // An empty item the full width of the row, which the row's texts are then drawn over.
+            if (r.kind == PICOCALC_SIM_HISTORY_INSN) {
+                ImGui::Selectable("##row", false, ImGuiSelectableFlags_AllowOverlap);
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
+                    debugger_show_code(r.addr);
+            } else {
+                ImGui::Dummy(ImVec2(1, ImGui::GetTextLineHeight()));
+            }
+            for (int b = 0; b < bars; b++) {
+                ImGui::SameLine(b * bar + 0.25f * em, 0);
+                ImGui::TextColored(amber, "|");
+            }
+            if (count) {
+                ImGui::SameLine(bars * bar + 0.25f * em, 0);
+                ImGui::TextColored(amber, "^");
+                ImGui::SameLine(addr_x, 0);
+                ImGui::TextColored(amber, "%s", r.text);
+            } else if (r.kind == PICOCALC_SIM_HISTORY_NOTE) {
+                ImGui::SameLine(addr_x, 0);
+                ImGui::TextDisabled("%s", r.text);
+            } else {
+                ImGui::SameLine(addr_x, 0);
+                ImGui::Text("%08x", r.addr);
+                ImGui::SameLine(text_x, 0);
+                ImGui::TextUnformatted(r.text);
+                ImGui::SameLine(where_x, 0);
+                ImGui::TextDisabled("%s", r.where);
+            }
+            ImGui::PopID();
+        }
+    if (dbgw.hist_bottom)
+        ImGui::SetScrollHereY(1.0f);
+    dbgw.hist_bottom = false;
+    ImGui::EndChild();
+    note("The last instructions the core shown ran, the newest last. A bar marks instructions that ran several times "
+         "one after another, with how many times under it. Double-click an instruction to see it in Code.");
+}
+
 void debugger_contents()
 {
     if (dbgw.stale || picocalc_sim_mono_ns() - dbgw.read_ns > 100000000ull)
@@ -4144,6 +4283,10 @@ void debugger_contents()
             debugger_profile();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("History", nullptr, flags(TAB_HISTORY))) {
+            debugger_history();
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
 }
@@ -4155,6 +4298,10 @@ void debugger_closed()
     if (dbgw.prof_mine)
         debugger_stop_command("profile stop");
     dbgw.prof_mine = false;
+    if (dbgw.hist_mine)
+        debugger_stop_command("history off");
+    dbgw.hist_mine = false;
+    dbgw.hist_count = ~0ull;
     dbgw.before.clear();
     dbgw.setup_restore = true;
     dbgw.setup_note.clear();

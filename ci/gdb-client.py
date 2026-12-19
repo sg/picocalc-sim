@@ -3,8 +3,9 @@
 thing that goes wrong: halting on attach and on request, a breakpoint, a step, write and read
 watchpoints, the names monitor uses, a breakpoint with a condition and fault, stack overflow and
 null pointer stops set with monitor, the calls monitor backtrace finds, the profile monitor profile
-takes, memory and register access through each core, stopping at the firmware's BKPT and stepping
-past it, programming flash, and a reset that halts at the boot ROM's reset vector.
+takes, the instructions monitor history lists, memory and register access through each core,
+stopping at the firmware's BKPT and stepping past it, programming flash, and a reset that halts at
+the boot ROM's reset vector.
 
     ci/gdb-client.py PORT ELF
 """
@@ -177,10 +178,13 @@ def main():
     g.console = ""
     check(g.ask("qRcmd," + b"symbols".hex()) == "OK" and "functions and" in g.console and ".elf" in g.console,
           "monitor symbols: " + g.console.strip())
-    # The profiler samples from here to the breakpoint below.
+    # The profiler samples from here to the breakpoint below, and history records what runs.
     g.console = ""
     check(g.ask("qRcmd," + b"profile start calls".hex()) == "OK" and "Sampling every 100 us" in g.console,
           "monitor profile start: " + g.console.strip())
+    g.console = ""
+    check(g.ask("qRcmd," + b"history on".hex()) == "OK" and "Recording what each core runs." in g.console,
+          "monitor history on: " + g.console.strip())
     # A breakpoint set with monitor decides for itself whether to halt, which GDB sees as a SIGTRAP.
     target = g.read32(counter) + 3
     g.console = ""
@@ -200,6 +204,16 @@ def main():
     g.console = ""
     check(g.ask("qRcmd," + b"profile stop".hex()) == "OK" and "Sampling stopped." in g.console and
           g.ask("qRcmd," + b"profile clear".hex()) == "OK", "monitor profile stop: " + g.console.strip())
+    # The last instruction core 0 ran before the breakpoint at count is the branch or call that led there.
+    g.console = ""
+    listed = g.ask("qRcmd," + b"history 6 core 0".hex()) == "OK" and g.console.strip().splitlines()
+    check(listed and re.match(r"core 0, the newest last; \d+ instructions are kept:$", listed[0]) and
+          len([l for l in listed if re.match(r"[| ]{5}[0-9a-f]{8}  \S", l)]) == 6 and
+          re.match(r"[| ]{5}[0-9a-f]{8}  (bl?|b\w\w)(\.n|\.w)? 0x%x +\(" % count, listed[-1]),
+          "monitor history: " + " / ".join(listed[-2:] if listed else []))
+    g.console = ""
+    check(g.ask("qRcmd," + b"history off".hex()) == "OK" and "Recording stopped" in g.console and
+          g.ask("qRcmd," + b"history clear".hex()) == "OK", "monitor history off: " + g.console.strip())
     g.console = ""
     check(g.ask("qRcmd," + b"clear count".hex()) == "OK" and "Removed 1 breakpoint." in g.console,
           "monitor clear: " + g.console.strip())

@@ -84,6 +84,7 @@ add_library(picocalc_sim_objs OBJECT
     emu/timer.c
     emu/elf.c
     emu/unwind.c
+    emu/history.c
     emu/profile.c
     emu/uf2.c
     emu/usb.c

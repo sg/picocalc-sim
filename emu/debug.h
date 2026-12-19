@@ -54,6 +54,8 @@ const char *debug_core_state(int core, char *buf, size_t len);
 // For the Debugger window's views, with the machine's lock held: the running chip, or NULL while
 // none is, and the symbols of the image last written.
 struct chip *debug_chip(void);
+// An exception's name into buf, with which interrupt it is for one of those.
+const char *debug_exception_name(struct chip *m, unsigned n, char *buf, size_t len);
 const struct elf_symbols *debug_symbols(void);
 // Takes the names from an ELF file in place of the image's own until another image is written,
 // saying in out how many it read or why it could not. Without the machine's lock held.
@@ -94,6 +96,8 @@ bool debug_register_id(const char *name, int *id);
 //   backtrace|bt [<core>] (the calls that led to where the core stands, with the machine halted)
 //   profile start [calls] [every <microseconds>] | stop | clear | [<functions>] | write <file> |
 //           folded <file> (where the cores spend their time, as emu/profile.h describes)
+//   history on | off | clear | [<instructions>] [core 0|1] [write <file> | full <file>]
+//           (the instructions each core ran last, as emu/history.h describes)
 // Addresses, conditions and the values a message shows in braces, as {r2} or {r1:s}, are
 // expressions as emu/expr.h describes. A condition runs on to the next of the words above, and a
 // breakpoint's log takes the rest of the line as its message. Returns false with the reason in out;

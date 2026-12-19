@@ -7,6 +7,7 @@
 #include "chip.h"
 #include "debug.h"
 #include "elf.h"
+#include "history.h"
 
 // Cortex-M33 (ARMv8-M Mainline with DSP, single-precision FPU and the security extension) for
 // the RP2350, and the ARMv6-M subset when v8 is false.
@@ -847,6 +848,8 @@ static uint32_t xpsr_value(const cpu_t *c)
 static void exception_entry(cpu_t *c, unsigned n, bool to_secure, uint32_t ret)
 {
     bool from_secure = !c->ns, handler = c->ipsr != 0;
+    if (unlikely(c->hist))
+        history_note(c, HISTORY_TAKEN(n), 0);
     save_sp(c);
     uint32_t *spp = sp_slot(c, from_secure, use_psp(c));
     bool fp = c->v8 && (c->control & 4) && (from_secure || (c->nsacr & (1u << 10)));
@@ -1035,6 +1038,8 @@ static void exception_return(cpu_t *c, uint32_t exc_ret, uint32_t pc)
     load_sp(c);
     c->cyc += 12;
     c->check_exc = true;
+    if (unlikely(c->hist))
+        history_note(c, HISTORY_RETURN(n), 0);
     if (c->v8 && to_thread == ((frame[7] & 0x1ff) != 0)) {
         ufsr_set(c, UFSR_INVPC);
         take_fault(c, EXC_USAGEFAULT, c->r[15], "exception frame for the wrong mode");
@@ -1311,6 +1316,8 @@ void cpu_reset(cpu_t *c)
     chip_t *m = c->m;
     int id = c->id;
     bool v8 = c->v8;
+    if (unlikely(c->hist))
+        history_note(c, HISTORY_RESET, (uint32_t)c->insns);
     ev_cancel(m, &c->syst[0].ev);
     ev_cancel(m, &c->syst[1].ev);
     uint64_t t = c->t;
@@ -2460,6 +2467,8 @@ void cpu_run(cpu_t *c, uint64_t until)
             }
         }
         c->cyc = 0;
+        if (unlikely(c->hist))
+            history_note(c, c->r[15], (uint32_t)c->insns);
         step(c);
         c->insns++;
         c->t += (uint64_t)c->cyc * m->sys_ps;
@@ -2478,9 +2487,14 @@ void cpu_debug_step(cpu_t *c)
     // A pending interrupt is left for when the core runs again; check_exc stays set for it.
     c->state = CPU_RUN;
     c->cyc = 0;
+    if (unlikely(c->hist))
+        history_note(c, c->r[15], (uint32_t)c->insns);
     step(c);
     c->insns++;
     c->t += (uint64_t)c->cyc * m->sys_ps;
+    // A debugger can step any number of times with no call of cpu_run between.
+    if (unlikely(c->hist))
+        history_drain(c);
     // Stepping onto WFI or WFE leaves the core halted after it, as Debug state ends a sleep.
     if (c->state == CPU_RUN || c->state == CPU_WFI || c->state == CPU_WFE)
         c->state = CPU_HALT;

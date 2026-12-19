@@ -1067,6 +1067,8 @@ static void block_run(cpu_t *c, block_t *b, uint64_t until)
     const uint64_t ps = m->sys_ps;
     uint64_t t = c->t, insns = c->insns;
     const dop_t *d = b->ops, *end = b->ops + b->nrun;
+    if (unlikely(c->hist))
+        history_note(c, d->pc, (uint32_t)insns);
     for (;;) {
         uint32_t pc = d->pc, next = pc + (d->lf & LF_LEN);
         uint32_t cyc = 1;
@@ -1114,6 +1116,8 @@ static void block_run(cpu_t *c, block_t *b, uint64_t until)
             b = nb;
             d = b->ops;
             end = b->ops + b->nrun;
+            if (unlikely(c->hist))
+                history_note(c, npc, (uint32_t)insns);
         }
     }
     c->t = t;

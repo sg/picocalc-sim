@@ -480,6 +480,22 @@ was set with, so a breakpoint on a function follows it to wherever the new build
   samples to a text file. Save callers writes each run of calls and how many samples found it, a
   line each with the functions joined by semicolons, which flame graph tools such as speedscope and
   flamegraph.pl read.
+- **History**: the instructions each core ran last, so that after a halt, a fault or a stop, the
+  code that led there can be read. Start records every instruction both cores run, until Stop, and
+  the list shows the last 2,000 the selected core ran, the newest at the bottom, with their
+  functions. Instructions that ran several times in a row, as a loop's do, are listed once with a
+  bar beside them and the number of times below, and a loop inside another gets a second bar.
+  Between the instructions stand notes: an exception or interrupt taken and returned from, a reset
+  of the core, a restart of the machine, and where recording was off. Double-clicking an instruction
+  shows it in Code. About a million straight runs of code are kept for each core, a run being the
+  instructions from one branch taken to the next, and a loop of any number of turns takes the room
+  of one turn, so the list usually reaches back millions of instructions and through a wait loop
+  much further; the oldest are dropped. Save writes everything kept to a text file as the list shows
+  it, which can be hundreds of megabytes after code that seldom repeats, and Save in full writes
+  each core's last million instructions one to a line, loops written out, for comparing two runs.
+  The machine runs exactly as it does without history, but slower: about a third slower in a tight
+  loop, and a little over half as fast in code that goes many ways, as an interpreter's does.
+  Closing the window stops recording that it started and keeps what was recorded.
 
 #### Breakpoints and stops
 
@@ -581,6 +597,8 @@ print MESSAGE            backtrace [CORE]
 profile start [calls] [every MICROSECONDS]      profile stop
 profile [FUNCTIONS]      profile write FILE     profile folded FILE
 profile clear
+history on               history off            history clear
+history [INSTRUCTIONS] [core 0|1] [write FILE | full FILE]
 ```
 
 A condition runs on to the next of those words, and a breakpoint's `log` takes the rest of the line
@@ -608,6 +626,44 @@ debug profile start calls
 wait 10000
 debug profile write profile.txt
 debug profile folded profile.folded
+quit
+```
+
+`history on` records every instruction each core runs, as the window's History tab does, and
+`history off` stops and keeps what was recorded until `history clear`. `history` lists the last 20
+instructions each core ran, or as many as given, for both cores or the one given, the newest last:
+
+```
+core 0, the newest last; 1523 instructions are kept:
+     10000318  mov r0, r5                     (loop_calls+0x6)
+     1000031a  bl 0x1000030e                  (loop_calls+0x8)
+|    1000030e  adds r0, #3                    (leaf)
+|    10000310  bx lr                          (leaf+0x2)
+|    1000031e  mov r5, r0                     (loop_calls+0xc)
+|    10000320  subs r4, #1                    (loop_calls+0xe)
+|    10000322  bne.n 0x10000318               (loop_calls+0x10)
+|    10000318  mov r0, r5                     (loop_calls+0x6)
+|    1000031a  bl 0x1000030e                  (loop_calls+0x8)
+^    ran 4 times
+     1000030e  adds r0, #3                    (leaf)
+     -- SysTick taken (exception 15) --
+     10000208  ldr r2, [pc, #8]               (isr_systick)
+```
+
+The lines with a bar ran one after another as many times as the line below them says, and are
+counted that many times in the number kept. A listing that starts inside such a stretch says that
+it started before the first line. A script's log takes the last 16 KB of a listing, about 250
+lines, and GDB's console the last 3.8 KB, so a longer one goes to a file: with `write FILE` at the
+end the listing is written to the file instead, and is of everything kept unless a number is
+given, which for code that seldom repeats can come to hundreds of megabytes. With `full FILE` the
+file gets one instruction to a line with nothing counted, each core's last million unless a number
+is given, so that `diff` can compare two runs. To see what led to a fault, record up to it:
+
+```
+debug history on
+debug on fault
+debug wait 60000
+debug history 5000 core 0 write before-fault.txt
 quit
 ```
 
@@ -815,10 +871,11 @@ or `byte(x)` the value of an expression, as in `debug set counter = 0` or `debug
 `debug dump FILE [ADDRESS LENGTH]`, which saves what the window shows as text, with that much memory
 as well. The [breakpoint and stop commands](#breakpoints-and-stops) follow `debug` too, as in `debug
 break count if counter == 30`, `debug watch counter 4 write log` or `debug on sd-write`; `debug
-print`, `debug backtrace`, `debug stops`, `debug profile` with no file, and `debug events` or `debug
-symbols` with no file, write to the log. Addresses, and the places and values `debug set` takes, are
-expressions as that section describes, so `&counter` is the variable's address and `counter` its
-value. A command that cannot be done is logged with its line number.
+print`, `debug backtrace`, `debug stops`, `debug profile` or `debug history` with no file, and
+`debug events` or `debug symbols` with no file, write to the log. Addresses, and the places and
+values `debug set` takes, are expressions as that section describes, so `&counter` is the
+variable's address and `counter` its value. A command that cannot be done is logged with its line
+number.
 
 ## How it works
 
@@ -1038,7 +1095,8 @@ loader is written again over it.
 `ci/gdb-test.sh` runs it on the Pico 2 and the Pico with the GDB server on, and `ci/gdb-client.py`
 debugs it over the protocol as GDB would: halting on attach and on request, a breakpoint and a step,
 memory and registers through each core, the BKPT, programming flash, a reset that halts in the boot
-ROM, and the names, a breakpoint with a condition, the calls and a profile that `monitor` takes.
+ROM, and the names, a breakpoint with a condition, the calls, a profile and the history that
+`monitor` takes.
 `ci/debugger-test.sh` runs it under a script's `debug` commands instead, as the Debugger window
 would: watching, halting, running on after a halt asked for while halted, a breakpoint and a step,
 breakpoints that translated code must stop at (inside a block, at a return address and at an
@@ -1097,6 +1155,22 @@ that an instruction stepped into an overflow is reported; that a stop set to hal
 the instruction, with the calls that led there; that a UF2 with no ELF file needs the stack's lowest
 address and is then reported the same; that the stops go on after a restart; and what the commands
 refuse.
+
+`tests/history` runs three loops written in assembly a known number of turns each, one of them
+inside another and one that calls a function each turn, and two loops that only what they count
+tells apart; then takes an SVC, three SysTick interrupts, starts and resets core 1, and ends in a HardFault.
+`ci/history-test.sh` runs it on the Pico 2 and the Pico and checks that with history on the
+machine ends up exactly as it does without it, by comparing a dump of the whole machine; that the
+instructions listed for a stretch of code are those the core is at when it is stepped through the
+stretch one instruction at a time, and the same again when it runs through it; that 5,000 steps in
+a row are all listed; that a whole run gives the same history from translated code, from the block
+interpreter and from single instructions, and the same instructions in the same order when repeats
+are not counted; that each loop is listed once with its number of turns, the inner loop with its
+own, and each instruction ran as often as the firmware makes it; that the exceptions are noted
+where they were taken and returned from, and core 1's reset where it happened; that a listing that
+starts inside a loop says so; that what ran while history was off is left out and marked; that the
+history goes on through a restart, which is marked; that a UF2 with no ELF file is listed without
+names; and what the commands refuse.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

@@ -2195,6 +2195,16 @@ static void emit_block_entry(void)
         emit_budget_check(0);
         K.pre_site = J.p - 4;
     }
+    if (history_on) {
+        // history_note(c, pc0, insns): translated code is thrown away when history goes on or off.
+        mov_rm(0, RCX, xm(RBX, CO(hist_n)));
+        alu_mi(0, ALU_ADD, xm(RBX, CO(hist_n)), 1);
+        alu_ri(0, ALU_AND, RCX, HISTORY_STAGE - 1);
+        mov_rm(1, RDX, xm(RBX, CO(hist)));
+        mov_mi(xmi(RDX, RCX, 8, 0), pc0);
+        mov_rm(0, RAX, xm(RBX, CO(insns)));
+        mov_mr(0, xmi(RDX, RCX, 8, 4), RAX);
+    }
 }
 
 static void emit_cold(void)

@@ -209,6 +209,34 @@ typedef struct {
 int picocalc_sim_dbg_profile_rows(picocalc_sim_dbg_profile_row_t *out, int max);
 // How many samples found the core at each of n addresses.
 void picocalc_sim_dbg_profile_at(int core, const uint32_t *addrs, int n, uint64_t *out);
+// Execution history, which the history commands turn on and off and clear: whether the cores are
+// recording what they run, and how many instructions back each core's history goes.
+typedef struct {
+    bool on;
+    uint64_t kept[2];
+} picocalc_sim_dbg_history_t;
+void picocalc_sim_dbg_history(picocalc_sim_dbg_history_t *p);
+enum {
+    PICOCALC_SIM_HISTORY_INSN,
+    // An exception taken or returned from, a reset, or a place where nothing was recorded.
+    PICOCALC_SIM_HISTORY_NOTE,
+    // The rows before this one that are part of one more repeat than it is ran this many times, as
+    // its text says, with whether what repeated starts before the first row.
+    PICOCALC_SIM_HISTORY_REPEAT,
+};
+typedef struct {
+    int kind;
+    // How many repeats the row is part of.
+    int depth;
+    uint32_t addr;
+    uint64_t times;
+    char text[96];
+    // For an instruction, the function it is in.
+    char where[96];
+} picocalc_sim_dbg_history_row_t;
+// Returns how many rows it wrote for the last lines instructions a core ran, the oldest first, with
+// the notes and repeats among them: the newest max rows where there are more.
+int picocalc_sim_dbg_history_rows(int core, int lines, picocalc_sim_dbg_history_row_t *out, int max);
 // For the emulated devices, from the machine's thread: what a device stop may fire on. name is the
 // host name the firmware last looked up for ip, or NULL.
 void picocalc_sim_dbg_sd_block(bool write, uint32_t block);

@@ -15,6 +15,7 @@
 #include "picocalc-sim/sim.h"
 #include "debug.h"
 #include "elf.h"
+#include "history.h"
 #include "profile.h"
 #include "uf2.h"
 
@@ -681,6 +682,8 @@ static void run_chunk(uint64_t target)
                 profile_run(c, target);
             else
                 cpu_run(c, target);
+            if (unlikely(c->hist))
+                history_drain(c);
         }
         // A core halted by the debugger keeps its time, to go on from where it stopped.
         if (c->state != CPU_RUN && c->state != CPU_HALT && c->t < target) {
