@@ -43,6 +43,8 @@ bool debug_flash_erase(uint32_t addr, uint32_t len);
 bool debug_flash_write(uint32_t addr, const uint8_t *buf, size_t len);
 void debug_flash_done(void);
 bool debug_breakpoint(int client, uint32_t addr, bool set);
+// Which core the step's own breakpoints halt, and the stack pointer it must have climbed back to.
+void debug_step_from(int core, uint32_t sp);
 // The client's breakpoints, up to max of them; returns how many it has.
 int debug_breakpoints(int client, uint32_t *addrs, int max);
 // Resets the chip as the Pico's reset button does, leaving it halted at the boot ROM's first

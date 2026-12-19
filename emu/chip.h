@@ -401,6 +401,10 @@ typedef struct debug {
     int nbp;
     uint32_t bp[DEBUG_MAX_BREAKPOINTS];
     uint8_t bp_owners[DEBUG_MAX_BREAKPOINTS];
+    // A step's own breakpoints halt only step_core, and only once its stack pointer is back up to
+    // step_sp, so that a call that recurses does not stop where the step meant to; -1 for any core.
+    int step_core;
+    uint32_t step_sp;
 } debug_t;
 
 struct chip {

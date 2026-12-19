@@ -1244,6 +1244,14 @@ void debug_attach(int client, bool on)
         debug_resume();
 }
 
+void debug_step_from(int core, uint32_t sp)
+{
+    picocalc_sim_machine_lock();
+    dbg.step_core = core;
+    dbg.step_sp = sp;
+    picocalc_sim_machine_unlock();
+}
+
 bool debug_attached(int client)
 {
     picocalc_sim_machine_lock();

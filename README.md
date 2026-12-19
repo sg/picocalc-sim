@@ -431,7 +431,8 @@ was set with, so a breakpoint on a function follows it to wherever the new build
   [address](#breakpoints-and-stops), such as `main+0x10` or `10000234`, and Follow pc keeps the pc
   in view. The registers beside the code are highlighted where the last step or run changed
   them, and while the machine is halted a double-click changes one. Step over runs a call (BL or
-  BLX) through to its return.
+  BLX) through to its return on the core shown, even one that recurses and comes back to the same
+  instruction deeper down first.
 - **Memory**: 16 bytes a line as the selected core sees it, its SIO and PPB included. Reading
   memory here changes nothing in the machine: a peripheral register whose read would take something
   from it, such as a FIFO or a spinlock, shows as ?? instead. Clicking a byte changes it, except in
@@ -982,6 +983,10 @@ condition, a logged message, `after`, `once`, `core` and `disabled`, expressions
 format, the errors for mistyped ones, and every kind of stop set again as it was when the names are
 loaded again. Given an FTP server UF2 for a WiFi board as well, it checks SD card stops and a
 network connect stop.
+
+`tests/calls` makes calls that nest, recurse, take a large stack frame and run in an interrupt, then
+faults. `ci/calls-test.sh` runs it on the Pico 2 and the Pico and checks that Step over a call that
+recurses stops after it in the same frame.
 
 `ci/cardimg-test.sh` runs `picocalc-sim-cardimg-test`, which makes an image from a folder with the
 code `picocalc-sim-mkcard` and the SD card files window share, then lists, copies out, adds, renames

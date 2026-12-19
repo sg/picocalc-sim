@@ -121,6 +121,7 @@ bool picocalc_sim_dbg_step_over(int core)
     }
     if (ok && call) {
         debug_attach(DEBUG_WINDOW, true);
+        debug_step_from(core, m->core[core].r[13]);
         ok = debug_breakpoint(DEBUG_STEP_OVER, next, true);
         if (ok)
             debug_resume();
@@ -132,6 +133,7 @@ bool picocalc_sim_dbg_step_over(int core)
 bool picocalc_sim_dbg_run_to(uint32_t addr)
 {
     debug_attach(DEBUG_WINDOW, true);
+    debug_step_from(-1, 0);
     bool ok = debug_breakpoint(DEBUG_STEP_OVER, addr, true);
     if (ok)
         debug_resume();

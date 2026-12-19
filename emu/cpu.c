@@ -2403,7 +2403,9 @@ static bool at_breakpoint(cpu_t *c)
     for (int i = 0; i < d->nbp; i++)
         if (d->bp[i] == pc) {
             unsigned owners = d->bp_owners[i];
-            bool halt = owners & (1u << DEBUG_GDB | 1u << DEBUG_STEP_OVER);
+            bool halt = owners & 1u << DEBUG_GDB;
+            if (owners & 1u << DEBUG_STEP_OVER)
+                halt |= d->step_core < 0 || (d->step_core == c->id && c->r[13] >= d->step_sp);
             if (owners & 1u << DEBUG_GDB)
                 debug_breakpoint_hit(c, pc);
             if (owners & 1u << DEBUG_STOPS)
