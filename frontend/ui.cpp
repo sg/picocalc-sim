@@ -604,7 +604,7 @@ const char *machine_status()
     case PICOCALC_SIM_RUNNING: break;
     }
     if (picocalc_sim_debugger_halted())
-        return "halted by GDB";
+        return picocalc_sim_debugger_gdb_only() ? "halted by GDB" : "halted by the debugger";
     if (picocalc_sim_speed() < 0.95) {
         snprintf(text, sizeof(text), "%.0f%% speed", picocalc_sim_speed() * 100);
         return text;

@@ -1229,6 +1229,7 @@ void debug_attach(int client, bool on)
     unsigned bit = 1u << client;
     dbg.clients = on ? dbg.clients | bit : dbg.clients & ~bit;
     atomic_store(&dbg.attached, dbg.clients != 0);
+    atomic_store(&dbg.gdb_only, dbg.clients == 1u << DEBUG_GDB);
     bool last = !dbg.clients;
     if (!on) {
         drop_breakpoints(client == DEBUG_WINDOW ? bit | 1u << DEBUG_STEP_OVER : bit);
@@ -1516,4 +1517,9 @@ const elf_symbols_t *debug_symbols(void)
 bool picocalc_sim_debugger_halted(void)
 {
     return atomic_load(&dbg.halted) != 0;
+}
+
+bool picocalc_sim_debugger_gdb_only(void)
+{
+    return atomic_load(&dbg.gdb_only);
 }

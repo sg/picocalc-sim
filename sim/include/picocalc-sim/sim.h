@@ -167,8 +167,11 @@ bool picocalc_sim_restart_requested(void);
 // How many times the machine has started, so a thread that asked for a restart can wait for it.
 unsigned picocalc_sim_machine_starts(void);
 const char *picocalc_sim_board_name(void);
-// Whether a debugger on the GDB server has the machine halted.
+// Whether a debugger has the machine halted: the Debugger window, a script's debug commands, or one
+// on the GDB server.
 bool picocalc_sim_debugger_halted(void);
+// Whether the debugger on the GDB server is the only one attached.
+bool picocalc_sim_debugger_gdb_only(void);
 
 typedef struct {
     const char *name;

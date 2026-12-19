@@ -388,8 +388,9 @@ enum { CLK_GPOUT0, CLK_GPOUT1, CLK_GPOUT2, CLK_GPOUT3, CLK_REF, CLK_SYS, CLK_PER
 typedef struct debug {
     // While set, BKPT halts the core rather than raising a HardFault, as DHCSR.C_DEBUGEN makes it.
     atomic_bool attached;
-    // The debuggers attached, a bit for each.
+    // The debuggers attached, a bit for each, and whether GDB is the only one.
     unsigned clients;
+    atomic_bool gdb_only;
     atomic_bool halt_req;
     // A watch or device event that is set to halt has fired with no one core to stop at once.
     atomic_bool stop_req;
