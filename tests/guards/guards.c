@@ -154,6 +154,9 @@ int main(void)
     sink = descend(lowest - 0x100);
     back();
 
+    // A reset of core 1 first, as firmware that starts it more than once does, which a debugger's
+    // stack stop has to last through.
+    multicore_reset_core1();
     multicore_launch_core1(core1_main);
     while (!core1_done)
         tight_loop_contents();
