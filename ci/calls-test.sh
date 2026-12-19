@@ -4,7 +4,9 @@
 # returns to the same instruction first, and unless a breakpoint on isr_hardfault, which the ELF file
 # gives no size, stops the fault there under that name. Then fails unless the calls that led to
 # leaf() are found from the ELF file's call frame information, from the functions' prologues when it
-# has none, and from return addresses on the stack with a UF2 alone, on core 1 within its own stack; Step out stops in each caller
+# has none, and from return addresses on the stack with a UF2 alone, on core 1 within its own stack,
+# where Step out from partway through a function, after a call it made has returned, still stops in
+# its caller; Step out stops in each caller
 # in turn, down() included, in down(3) from the start of down(2) though deeper calls return to the
 # same instruction first, and in main() from frame_hog() once it has given back its stack, where
 # the prologue alone would mislead; the call frame information finds main() past on_the_stack(),
@@ -185,11 +187,29 @@ check "the calls at leaf from prologues alone: $(names_of prologue.txt)" \
 # The UF2 with no ELF file beside it, so with no names.
 cp "${elf%.elf}.uf2" "$work/alone.uf2"
 core1_at=$(core1_calls_of core1.txt | head -n 1 | cut -d" " -f1)
+# Where down's recursive call and on_the_stack's call to leaf return to, and on_the_stack's caller.
+down_ret=$(calls_of leaf.txt | grep "  down+" | tail -n 1 | cut -d" " -f1)
+vla_ret=$(pcs_of vla.txt | cut -d" " -f2)
+vla_caller=$(pcs_of vla.txt | cut -d" " -f3)
 cat >"$work/scan.pcs" <<EOF
 debug break $(pcs_of leaf.txt | cut -d" " -f1)
 debug wait 3000
 debug dump $work/scan.txt
 debug clear $(pcs_of leaf.txt | cut -d" " -f1)
+debug break $down_ret
+debug run
+debug wait 3000
+debug clear $down_ret
+debug dump $work/scan-down.txt
+debug out 0
+debug dump $work/scan-down-out.txt
+debug break $vla_ret
+debug run
+debug wait 3000
+debug clear $vla_ret
+debug dump $work/scan-vla.txt
+debug out 0
+debug dump $work/scan-vla-out.txt
 debug break $core1_at
 debug run
 debug wait 3000
@@ -200,6 +220,11 @@ run scan.pcs "$work/alone.uf2"
 check "the calls at leaf from the stack alone: $(pcs_of scan.txt)" \
     'case "$(pcs_of scan.txt)" in "$(pcs_of leaf.txt)"*) true ;; *) false ;; esac &&
      [ "$(calls_of scan.txt | grep -c "(a return address found on the stack)$")" -ge 3 ]'
+check "step out from $down_ret with the stack alone, after down's recursive call returned there, stopped at $(pc_of scan-down-out.txt) with sp $(sp_of scan-down-out.txt), up from $(sp_of scan-down.txt)" \
+    '[ -n "$down_ret" ] && [ "$(pc_of scan-down.txt)" = "$down_ret" ] && [ "$(pc_of scan-down-out.txt)" = "$down_ret" ] &&
+     [ $((0x$(sp_of scan-down-out.txt))) -gt $((0x$(sp_of scan-down.txt))) ]'
+check "step out from $vla_ret with the stack alone, after on_the_stack's call to leaf returned there, stopped at $(pc_of scan-vla-out.txt), where main called it" \
+    '[ -n "$vla_ret" ] && [ "$(pc_of scan-vla.txt)" = "$vla_ret" ] && [ "$(pc_of scan-vla-out.txt)" = "$vla_caller" ]'
 check "the calls on core 1 from its stack alone, to the boot ROM: $(core1_calls_of scan1.txt | awk '{printf "%s ", $1}')" \
     '[ "$(core1_calls_of scan1.txt | head -n 1 | cut -d" " -f1)" = "$core1_at" ] &&
      core1_calls_of scan1.txt | tail -n 1 | grep -Eq "^0000[0-7][0-9a-f]{3} "'
