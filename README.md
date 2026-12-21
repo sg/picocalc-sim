@@ -899,7 +899,10 @@ number.
 
 - **CPU.** Both Cortex-M33 cores are interpreted: ARMv8-M Mainline Thumb-2 with the DSP extension,
   the single-precision FPU, IT blocks, exclusive monitors shared between cores, and the full
-  exception model (NVIC, priorities, BASEPRI, fault escalation, lazy FP stacking done eagerly). With
+  exception model (NVIC, priorities, BASEPRI, fault escalation, lazy FP stacking done eagerly). Like
+  the chip's, the exclusive monitor covers the main SRAM alone: a store-exclusive anywhere else,
+  PSRAM in the XIP window included, is made and still reports failure, so a loop that retries
+  until it succeeds never ends (datasheet section 2.1.6.2). With
   no debugger a breakpoint is a HardFault, so the SDK's `panic`, which ends in one and whose default
   HardFault handler is another, locks the core up as it does on the chip; the log then names the
   cause and gives the core's registers. Each instruction is charged an approximate cycle count, and flash fetches go through a model of the 16

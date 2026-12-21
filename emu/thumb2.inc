@@ -301,6 +301,13 @@ static void excl_clear_others(cpu_t *c, uint32_t addr)
     }
 }
 
+// The RP2350's global exclusive monitor covers only the main SRAM: a store-exclusive anywhere else
+// always reports failure, and is still made if a load-exclusive came before it.
+static inline bool excl_covered(uint32_t a)
+{
+    return a - 0x20000000u < 0x82000u;
+}
+
 static void ldst_dual_excl(cpu_t *c, uint32_t pc, uint16_t hw1, uint16_t hw2)
 {
     uint32_t *r = c->r;
@@ -320,10 +327,12 @@ static void ldst_dual_excl(cpu_t *c, uint32_t pc, uint16_t hw1, uint16_t hw2)
     if ((hw1 & 0xfff0) == 0xe840) {
         uint32_t a = r[rn] + ((hw2 & 0xff) << 2);
         unsigned rd = (hw2 >> 8) & 0xf;
-        if (c->excl_valid && c->excl_addr == a) {
+        bool covered = excl_covered(a);
+        if (c->excl_valid && (c->excl_addr == a || !covered)) {
             st32(c, a, r[rt]);
-            excl_clear_others(c, a);
-            r[rd] = 0;
+            if (covered)
+                excl_clear_others(c, a);
+            r[rd] = !covered;
         } else {
             r[rd] = 1;
         }
@@ -365,15 +374,17 @@ static void ldst_dual_excl(cpu_t *c, uint32_t pc, uint16_t hw1, uint16_t hw2)
         } else {
             unsigned rd = hw2 & 0xf;
             if (excl) {
-                if (c->excl_valid && c->excl_addr == a) {
+                bool covered = excl_covered(a);
+                if (c->excl_valid && (c->excl_addr == a || !covered)) {
                     if (size == 1)
                         st8(c, a, r[rt]);
                     else if (size == 2)
                         st16(c, a, r[rt]);
                     else
                         st32(c, a, r[rt]);
-                    excl_clear_others(c, a);
-                    r[rd] = 0;
+                    if (covered)
+                        excl_clear_others(c, a);
+                    r[rd] = !covered;
                 } else {
                     r[rd] = 1;
                 }
