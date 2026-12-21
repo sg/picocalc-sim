@@ -317,11 +317,15 @@ void powman_write(chip_t *m, uint32_t off, uint32_t v)
     switch (off) {
     case 0x00: m->powman[0] = 0; break;
     case 0x2c: m->powman[off >> 2] = (m->powman[off >> 2] & ~1u) | (v & 1); break;
+    case 0x60:
+    case 0x64:
+    case 0x68:
     case 0x6c: {
-        uint64_t t = ((uint64_t)m->powman[0x60 >> 2] << 48) | ((uint64_t)m->powman[0x64 >> 2] << 32) |
-                     ((uint64_t)m->powman[0x68 >> 2] << 16) | v;
+        // Each of the four sets its own 16 bits of the time, in whatever order they are
+        // written: the SDK writes the lowest first.
+        unsigned shift = 48 - (off - 0x60) / 4 * 16;
         m->powman[off >> 2] = v;
-        m->aon_base_ms = t;
+        m->aon_base_ms = (aon_ms(m) & ~(0xffffull << shift)) | ((uint64_t)v << shift);
         m->aon_base_t = m->now;
         break;
     }
