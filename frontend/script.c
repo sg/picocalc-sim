@@ -11,7 +11,7 @@
 #include "picocalc-sim/sim.h"
 
 // Drives the keyboard from a file, one command per line:
-//   wait <ms>            type <text>          key <chord>
+//   wait <ms>            type <text>          key <chord> [<ms> held]
 //   screenshot <file>    restart              quit [code]          # comment
 //   usb on|off           (plugs the board's USB port into a host, or unplugs it)
 //   usb send <text>      (sends text to the firmware's USB serial port, which --usb-console opens)
@@ -238,7 +238,13 @@ static void *script_thread(void *arg)
         } else if (!strcmp(cmd, "type")) {
             unescape_and_type(rest);
         } else if (!strcmp(cmd, "key")) {
-            if (!picocalc_sim_keys_chord(rest, KEY_HOLD_MS))
+            char *ms = rest;
+            while (*ms && !isspace((unsigned char)*ms))
+                ms++;
+            if (*ms)
+                *ms++ = '\0';
+            unsigned hold = *ms ? (unsigned)strtoul(ms, NULL, 10) : KEY_HOLD_MS;
+            if (!picocalc_sim_keys_chord(rest, hold))
                 picocalc_sim_log("script line %d: unknown key '%s'", lineno, rest);
             picocalc_sim_sleep_ns(KEY_GAP_MS * 1000000ull);
         } else if (!strcmp(cmd, "screenshot")) {

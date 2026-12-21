@@ -859,7 +859,8 @@ quit 0
 ```
 
 `type` takes the rest of the line with C escapes and holds Shift wherever the PicoCalc needs it.
-`key` takes chords such as `ctrl+alt+del`, `shift+up`, `brk` or `f6`. `restart` stops the
+`key` takes chords such as `ctrl+alt+del`, `shift+up`, `brk` or `f6`, held for 30 ms or for the
+milliseconds given after the chord (`key a 1000` holds A long enough to repeat). `restart` stops the
 machine and starts it again as a fresh launch with the same options would, so the UF2 given on
 the command line is written again and the card stays in the slot (unlike the menu's Restart).
 `card eject` takes the SD card out of its slot and `card insert IMAGE` puts one in, both while the
