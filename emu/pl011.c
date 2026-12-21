@@ -48,13 +48,18 @@ static int fifo_depth(pl011_t *s)
     return (s->lcr_h & 0x10) ? 32 : 1;
 }
 
-static void update_irq(chip_t *m, pl011_t *s)
+// The FIFO level that one of the fields of IFLS selects.
+static int trigger_level(pl011_t *s, unsigned sel)
 {
     static const int levels[5] = {4, 8, 16, 24, 28};
-    int tl = levels[(s->ifls & 7) > 4 ? 4 : (s->ifls & 7)];
-    int rl = levels[((s->ifls >> 3) & 7) > 4 ? 4 : ((s->ifls >> 3) & 7)];
     if (!(s->lcr_h & 0x10))
-        tl = rl = 1;
+        return 1;
+    return levels[(sel & 7) > 4 ? 4 : (sel & 7)];
+}
+
+static void update_irq(chip_t *m, pl011_t *s)
+{
+    int tl = trigger_level(s, s->ifls), rl = trigger_level(s, s->ifls >> 3);
     s->ris &= ~0x70u;
     if (tx_level(m, s) <= tl)
         s->ris |= 0x20;
@@ -221,4 +226,11 @@ void pl011_write(chip_t *m, pl011_t *s, uint32_t off, uint32_t v)
     default: break;
     }
     update_irq(m, s);
+    // The transmit interrupt comes when the FIFO has drained to its trigger level, whether it was
+    // unmasked before the bytes were written or after, and whatever the level was then.
+    if ((s->imsc & 0x20) && !(s->ris & 0x20)) {
+        s->ev.fn = uart_event;
+        s->ev.ctx = s;
+        ev_schedule(m, &s->ev, s->tx_done - (uint64_t)trigger_level(s, s->ifls) * char_ps(m, s));
+    }
 }

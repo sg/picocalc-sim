@@ -1195,7 +1195,10 @@ nothing differs.
 and `ci/gif-check.py` decodes each file with a decoder of its own and checks that the pictures come
 in that order, 100 ms apart, and fill the run; the two files must also be the same byte for byte.
 
-`tests/uart` checks that input sent to UART0 and UART1 by `tests/uart/uart.pcs` arrives a character
+`tests/uart` first fills UART1's transmit FIFO with the transmit interrupt masked, unmasks it, and
+checks that the interrupt comes when the FIFO has drained to its trigger level, also when the level
+is changed after that, while the firmware does nothing but wait. It then checks that input sent to
+UART0 and UART1 by `tests/uart/uart.pcs` arrives a character
 time apart at 115200 and 9600 baud (`ci/uart-test.sh`). `ci/uart-tcp-test.sh` sends the same input
 from `ci/uart-tcp-client.py` through the UARTs' TCP servers, answering each line the firmware sends
 only once the line has left the pin, and checks that a second client is turned away and that a
