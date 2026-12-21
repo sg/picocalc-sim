@@ -383,6 +383,12 @@ site_sp_ns:
     msr sp_ns, r0
     bx lr
 
+    .global leaf_get_sp_ns
+    .thumb_func
+leaf_get_sp_ns:
+    mrs r0, sp_ns
+    bx lr
+
     .global leaf_fp, site_fp
     .thumb_func
 leaf_fp:

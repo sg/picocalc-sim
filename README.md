@@ -1241,11 +1241,13 @@ ends exactly at the limit; calls that run out of stack; MSR to PSP and to PSPLIM
 at the next instruction that leaves the stack pointer below; exception frames that cross PSPLIM and
 MSPLIM, with SVCall left pending and taken after the fault, or first when UsageFault has the lower
 priority; CCR.STKOFHFNMIGN; what unprivileged code reads and cannot write with MRS, MSR and CPS;
-its accesses to the system control space, also with BusFault disabled; CPACR; the MPU on loads,
-stores and fetches by privileged and unprivileged code in regions of each kind, in whole pages of
-one region and outside every region, with and without PRIVDEFENA and HFNMIENA; LDRT and STRT;
+its accesses to the system control space, also with BusFault disabled, and to the ITM, which are
+not faults; CPACR; the MPU on loads, stores and fetches by privileged and unprivileged code in
+regions of each kind, in whole pages of one region and outside every region, with and without
+PRIVDEFENA and HFNMIENA; vectors read whatever the MPU says of them; LDRT and STRT;
 frames the MPU forbids and frames where there is no memory, on entry and on return; the
-Non-secure stack limits, MSR to SP_NS and MSP_NS, BLXNS with no room for what it pushes, and the
+Non-secure stack limits, MSR to SP_NS and MSP_NS, SP_NS from unprivileged code, BLXNS with no
+room for what it pushes, and the
 Non-secure MPU; and exclusive loads and stores in the main SRAM and at a peripheral.
 `ci/protection-test.sh` runs it as native code, as blocks and stepped, and wants the same digest
 from all three. `tests/protection/build.sh` rebuilds it with `arm-none-eabi-gcc` alone.

@@ -860,11 +860,12 @@ static uint32_t sp_limit(const cpu_t *c, bool secure, bool process)
 }
 
 // Whether a state's MPU applies to the running code: enabled, and not set aside by a clear
-// HFNMIENA while the priority is below zero. The RP2040's MPU, of the older kind, is not applied.
+// HFNMIENA while NMI, HardFault or FAULTMASK holds that state's priority below zero. The
+// RP2040's MPU, of the older kind, is not applied.
 static bool mpu_applies(const cpu_t *c, bool secure)
 {
     uint32_t ctrl = c->mpu[secure ? 0 : 1].ctrl;
-    return c->v8 && (ctrl & MPU_ENABLE) && ((ctrl & MPU_HFNMIENA) || exec_priority(c, true) >= 0);
+    return c->v8 && (ctrl & MPU_ENABLE) && ((ctrl & MPU_HFNMIENA) || !req_pri_neg(c, secure));
 }
 
 // MPUCheck(): whether a state's MPU has a mapping for a, with its access permissions and whether
@@ -1034,8 +1035,9 @@ static bool access_ok(cpu_t *c, uint32_t a, bool write, bool priv)
         flag_mem_fault(c, secure, MMFSR_DACCVIOL | MMFSR_MMARVALID, a);
         return false;
     }
-    // Only privileged code reaches the private peripheral bus.
-    if (!priv && (a >> 20) == 0xe00) {
+    // Only privileged code reaches the private peripheral bus, but for the ITM, which every access
+    // reaches and whose writes the ITM itself may ignore.
+    if (!priv && (a >> 20) == 0xe00 && (a >> 12) != 0xe0000) {
         if (c->m->trace)
             emu_log("core %d unprivileged access to %08x (pc %08x)", c->id, a, c->r[15]);
         if (!c->fault) {
@@ -1443,7 +1445,12 @@ static void exception_taken(cpu_t *c, unsigned n, bool to_secure, uint32_t exc_r
     uint32_t lo, hi;
     // A Non-secure vector table in Secure memory is a HardFault for Secure state to handle.
     bool denied = !to_secure && !security_check(c, addr, false, false, &lo, &hi).ns;
+    // The vector table is read with the default memory map whatever the MPU says, and the page
+    // tables only ever leave out what the MPU forbids, so with prot clear the read goes through.
+    uint8_t prot = c->prot;
+    c->prot = 0;
     uint32_t vec = denied ? 0 : ld32(c, addr);
+    c->prot = prot;
     if (c->fault || denied || !(vec & 1)) {
         c->fault = false;
         c->fault_exc = 0;
@@ -2500,8 +2507,9 @@ static uint32_t read_special(cpu_t *c, unsigned sysm)
     bool secure = !c->ns;
     if (sysm >= 0x80 && (!secure || !c->v8))
         return 0;
-    // Unprivileged code reads only the flags and CONTROL; the rest, IPSR among them, read as zero.
-    if (unlikely(c->prot & PROT_UNPRIV) && sysm != 20 && sysm != 0x94)
+    // Unprivileged code reads only the flags, CONTROL and in Secure state SP_NS; the rest, IPSR
+    // among them, read as zero.
+    if (unlikely(c->prot & PROT_UNPRIV) && sysm != 20 && sysm != 0x94 && sysm != 0x98)
         return sysm < 4 ? c->apsr & 0xf80f0000u : 0;
     switch (sysm) {
     case 0: return c->apsr & 0xf80f0000u;
@@ -2555,10 +2563,12 @@ static void write_special(cpu_t *c, unsigned sysm, uint32_t v, unsigned mask)
     bool secure = !c->ns;
     if (sysm >= 0x80 && (!secure || !c->v8))
         return;
-    // Unprivileged code writes only the flags, and in Secure state CONTROL.SFPA.
+    // Unprivileged code writes only the flags, and in Secure state CONTROL.SFPA and SP_NS.
     if (unlikely(c->prot & PROT_UNPRIV) && sysm >= 4) {
         if (sysm == 20 && secure && c->v8)
             c->control = (c->control & ~CONTROL_SFPA) | (v & CONTROL_SFPA);
+        else if (sysm == 0x98)
+            write_sp_ns(c, v & ~3u);
         return;
     }
     switch (sysm) {

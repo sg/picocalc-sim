@@ -15,6 +15,8 @@
 #define RESETS_DONE 0x40020008u
 #define CPUID 0xe000ed00u
 #define VTOR 0xe000ed08u
+#define ITM_STIM0 0xe0000000u
+#define ITM_TCR 0xe0000e80u
 #define SHPR1 0xe000ed18u
 #define SHCSR 0xe000ed24u
 #define CFSR 0xe000ed28u
@@ -111,6 +113,7 @@ extern void leaf_store(uint32_t a, uint32_t v);
 extern uint32_t leaf_ldrt(uint32_t a);
 extern void leaf_strt(uint32_t a, uint32_t v);
 extern void leaf_sp_ns(uint32_t sp);
+extern uint32_t leaf_get_sp_ns(void);
 extern uint32_t leaf_fp(uint32_t v);
 extern void msp_push_low(void);
 extern void msp_svc_low(void);
@@ -546,6 +549,10 @@ static void test_unprivileged(void)
     REG(SHCSR) |= SHCSR_BUSFAULTENA;
     check_fault("with BusFault disabled it is a HardFault", 3, BFSR_PRECISERR | BFSR_BFARVALID);
     check("  that HFSR says was forced", fault.hfsr, HFSR_FORCED);
+    attempt(leaf_load, ITM_TCR, 0, 1, KILL);
+    check_fault("unprivileged read of the ITM is not a fault", 0, 0);
+    attempt(leaf_store, ITM_STIM0, 'x', 1, KILL);
+    check_fault("  nor is a write to a stimulus port", 0, 0);
 
     // CP10's field, which CP11 follows: 1 grants the FPU to privileged code alone.
     REG(CPACR) = (REG(CPACR) & ~(0xfu << 20)) | (0x5u << 20);
@@ -685,6 +692,18 @@ static void test_mpu(void)
 
     attempt(leaf_load, PRIV_DATA, 0, 1, KILL);
     check_fault("with the MPU off again unprivileged code reads it all", 0, 0);
+
+    // A region over the first vectors as well as region 0 refuses every load from them, but the
+    // processor reads vectors with the default map, so the MemManage fault still finds its handler.
+    uint32_t vtor = REG(VTOR);
+    region(5, vtor, 32, AP_RW_ANY, false);
+    REG(MPU_CTRL) = MPU_ENABLE | MPU_PRIVDEFENA;
+    attempt(leaf_load, vtor + 16, 0, 0, KILL);
+    REG(MPU_CTRL) = 0;
+    region(5, PRIV_PAGE, 0x10000, AP_RW_PRIV, false);
+    check_fault("privileged load from vectors two regions cover is a MemManage fault", 4,
+                MMFSR_DACCVIOL | MMFSR_MMARVALID);
+    check("  whose own vector is read all the same", fault.mmfar, vtor + 16);
 }
 
 // ------------------------------------------------------------------ Exception frames that cannot be reached
@@ -730,6 +749,10 @@ static void test_nonsecure(void)
     leaf_sp_ns(NS_STACK_TOP - 32);
     check_fault("Secure MSR SP_NS to above it", 0, 0);
     check("  moves the stack pointer", get_msp_ns(), NS_STACK_TOP - 32);
+    attempt(leaf_sp_ns, NS_STACK_TOP - 48, 0, 1, KILL);
+    check_fault("unprivileged Secure code may MSR SP_NS too", 0, 0);
+    check("  which moves the stack pointer", get_msp_ns(), NS_STACK_TOP - 48);
+    check("  and may MRS SP_NS", attempt(leaf_get_sp_ns, 0, 0, 1, KILL), NS_STACK_TOP - 48);
     arm(KILL);
     set_msp_ns(NS_STACK_TOP - 128);
     check_fault("Secure MSR MSP_NS to below it does not fault", 0, 0);
