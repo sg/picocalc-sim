@@ -1500,6 +1500,10 @@ void machine_tab()
         remember_on("unthrottled", picocalc_sim_opts.unthrottled);
     if (ImGui::Checkbox("Print what the firmware sends on UART0", &picocalc_sim_opts.console))
         remember_on("console", picocalc_sim_opts.console);
+    if (ImGui::Checkbox("Keep LCD transfers after too short a chip select gap", &picocalc_sim_opts.lcd_warn_only))
+        remember_on("lcd-warn-only", picocalc_sim_opts.lcd_warn_only);
+    tip("The panel loses a transfer that starts under 40 ns after chip select went high; with this, "
+        "it is drawn and the gap is only logged.");
     uart_tcp_field(0);
     uart_tcp_field(1);
     gdb_field();

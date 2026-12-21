@@ -799,7 +799,7 @@ The keys are `board`, `rom`, `rp2350-rom` (`A4`, `A2`, `stand-in` or a file), `f
 `none` or `default`), `card` (an image or `none`), `fast`, `protection`, `unthrottled`, `trace`, `console`,
 `no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `terminal` (`usb`, `uart0`, `uart1`
 or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `gdb`, `watch`, `battery`, `charging`, `battery-life`,
-`volume`, `mute`, `scale`, `screen-only`, `always-on-top` and `screenshot-dir`; switches take `on`
+`volume`, `mute`, `scale`, `screen-only`, `always-on-top`, `lcd-warn-only` and `screenshot-dir`; switches take `on`
 or `off`. An option given on the command line wins for that run and is not written to the file
 unless it is then changed in the window; the board is the exception, as the one last run is always
 kept. picocalc-sim rewrites the file as settings change, keeping keys it does not know but not
@@ -820,6 +820,7 @@ comments. Headless runs ignore it, so scripts and CI see only their own options.
 | `--console` | print UART0 output, as a serial adapter on the PicoCalc's header would show |
 | `--fast` | SPI, I2C and UART transfers complete instantly |
 | `--protection` | enforce the RP2350's stack limits, privilege and MPUs (see [How it works](#how-it-works)), which slows firmware that uses them |
+| `--lcd-warn-only` | keep an LCD transfer that starts under 40 ns after chip select went high, and only log it |
 | `--unthrottled` | run as fast as the host allows instead of at device speed |
 | `--battery PCT`, `--charging` | what the keyboard controller reports |
 | `--battery-life MINUTES` | emulated minutes a full battery lasts, and an empty one takes to charge; 0, the default, keeps the level where it is set |
@@ -1006,7 +1007,8 @@ number.
   LCD needs chip select high for at least 40 ns between transfers. A transfer that starts sooner is
   lost, with the data after it until the next command, and the first such gap is logged. That is
   what a PicoCalc did with a driver that left chip select high for about 27 ns between commands in
-  cached code: almost nothing it drew appeared.
+  cached code: almost nothing it drew appeared. The emulated time of a gap this short is an estimate,
+  so `--lcd-warn-only` keeps the transfer and only logs the gap.
 - **WiFi.** The SDK drives the CYW43439 over a half-duplex SPI from a PIO program, which is
   recognised and exchanges bits with the chip model directly. The model implements the gSPI bus
   registers and the backplane the radio firmware is downloaded into (the firmware in the UF2 is

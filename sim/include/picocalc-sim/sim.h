@@ -47,6 +47,8 @@ typedef struct picocalc_sim_options {
     bool fast;
     // Enforce stack limits, privilege and the MPU, which costs time in firmware that uses them.
     bool protection;
+    // Keep an LCD transfer that starts too soon after chip select went high, and only log it.
+    bool lcd_warn_only;
     bool unthrottled;
     bool console;
     bool headless;

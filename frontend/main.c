@@ -49,6 +49,8 @@ static void usage(const char *argv0)
            "      --fast             run SPI, I2C and UART transfers instantly\n"
            "      --protection       enforce the RP2350's stack limits, privilege and MPUs, which\n"
            "                         slows firmware that uses them, nearly twice for some\n"
+           "      --lcd-warn-only    keep an LCD transfer that starts under 40 ns after chip select\n"
+           "                         went high, and only log it, instead of losing it as the panel does\n"
            "      --unthrottled      run as fast as the host allows instead of at device speed\n"
            "      --console          print what the firmware sends on UART0\n"
            "      --battery PCT      battery level the keyboard controller reports (default 85)\n"
@@ -139,6 +141,7 @@ int main(int argc, char **argv)
         OPT_SCALE,
         OPT_FAST,
         OPT_PROTECTION,
+        OPT_LCD_WARN_ONLY,
         OPT_UNTHROTTLED,
         OPT_CONSOLE,
         OPT_BATTERY,
@@ -184,6 +187,7 @@ int main(int argc, char **argv)
         {"scale", required_argument, NULL, OPT_SCALE},
         {"fast", no_argument, NULL, OPT_FAST},
         {"protection", no_argument, NULL, OPT_PROTECTION},
+        {"lcd-warn-only", no_argument, NULL, OPT_LCD_WARN_ONLY},
         {"unthrottled", no_argument, NULL, OPT_UNTHROTTLED},
         {"console", no_argument, NULL, OPT_CONSOLE},
         {"battery", required_argument, NULL, OPT_BATTERY},
@@ -239,6 +243,7 @@ int main(int argc, char **argv)
         }
         case OPT_FAST: picocalc_sim_opts.fast = true; break;
         case OPT_PROTECTION: picocalc_sim_opts.protection = true; break;
+        case OPT_LCD_WARN_ONLY: picocalc_sim_opts.lcd_warn_only = true; break;
         case OPT_UNTHROTTLED: picocalc_sim_opts.unthrottled = true; break;
         case OPT_CONSOLE: picocalc_sim_opts.console = true; break;
         case OPT_BATTERY: picocalc_sim_opts.battery = atoi(optarg); break;

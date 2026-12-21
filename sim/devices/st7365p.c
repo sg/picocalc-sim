@@ -325,14 +325,17 @@ static void lcd_select(void *ctx, bool selected)
     if (selected) {
         uint64_t high = t - lcd->deselected_at;
         if (lcd->deselected_at && t > lcd->deselected_at && high < T_CHW_PS) {
-            lcd->lost = true;
-            lcd->cmd = CMD_NOP;
-            lcd->nparams = 0;
+            bool keep = picocalc_sim_opts.lcd_warn_only;
+            if (!keep) {
+                lcd->lost = true;
+                lcd->cmd = CMD_NOP;
+                lcd->nparams = 0;
+            }
             if (!lcd->warned) {
                 lcd->warned = true;
                 picocalc_sim_log("LCD: chip select was high for %.1f ns, under the 40 ns the ST7365P needs, "
-                                 "so the transfer after it is lost (logged once)",
-                                 (double)high / 1000.0);
+                                 "so the transfer after it %s (logged once)",
+                                 (double)high / 1000.0, keep ? "would be lost on a PicoCalc" : "is lost");
             }
         }
     } else {
