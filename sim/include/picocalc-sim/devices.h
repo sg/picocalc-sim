@@ -23,7 +23,10 @@ uint32_t st7365p_generation(st7365p_t *lcd);
 void st7365p_destroy(st7365p_t *lcd);
 
 typedef struct southbridge southbridge_t;
+// Takes the firmware from picocalc_sim_opts.kbd_firmware.
 southbridge_t *southbridge_create(unsigned sda_pin, unsigned scl_pin, uint8_t addr);
+// Whether --kbd-firmware knows a firmware by this name: 1.2, 1.4, 1.6, 1.7 or jcs.
+bool southbridge_firmware_known(const char *name);
 // key is the unshifted code of a physical key; the model applies Shift and Caps Lock itself.
 void southbridge_key(southbridge_t *sb, uint8_t key, bool pressed);
 void southbridge_tick(southbridge_t *sb);

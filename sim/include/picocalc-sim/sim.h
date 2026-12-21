@@ -38,6 +38,8 @@ typedef struct picocalc_sim_options {
     const char *rom_path;
     // Raspberry Pi's RP2350 boot ROM, run in place of picocalc-sim's stand-in when given.
     const char *rp2350_rom_path;
+    // The keyboard controller's firmware, as --kbd-firmware takes it; NULL for 1.6.
+    const char *kbd_firmware;
     const char *card_path;
     const char *uf2_path;
     // An ELF file whose names the debugger uses for the firmware, as for an app a loader flashes.

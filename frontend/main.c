@@ -30,6 +30,10 @@ static void usage(const char *argv0)
            "                         from github.com/raspberrypi/pico-bootrom-rp2350. The chip becomes\n"
            "                         the stepping the ROM is for: A2, with its pull-down erratum E9, or\n"
            "                         A3, which the A4 ROM runs on\n"
+           "      --kbd-firmware 1.2|1.4|1.6|1.7|jcs\n"
+           "                         the keyboard controller's firmware: clockworkpi's release (default\n"
+           "                         1.6; 1.7 answers as 1.6 does) or jcs's rewrite, which answer some\n"
+           "                         registers differently\n"
            "  -f, --flash FILE       flash image to use and keep (default\n"
            "                         ~/.local/share/picocalc-sim/BOARD.flash; 'none' for one kept in\n"
            "                         memory until picocalc-sim exits)\n"
@@ -142,6 +146,7 @@ int main(int argc, char **argv)
         OPT_FAST,
         OPT_PROTECTION,
         OPT_LCD_WARN_ONLY,
+        OPT_KBD_FIRMWARE,
         OPT_UNTHROTTLED,
         OPT_CONSOLE,
         OPT_BATTERY,
@@ -188,6 +193,7 @@ int main(int argc, char **argv)
         {"fast", no_argument, NULL, OPT_FAST},
         {"protection", no_argument, NULL, OPT_PROTECTION},
         {"lcd-warn-only", no_argument, NULL, OPT_LCD_WARN_ONLY},
+        {"kbd-firmware", required_argument, NULL, OPT_KBD_FIRMWARE},
         {"unthrottled", no_argument, NULL, OPT_UNTHROTTLED},
         {"console", no_argument, NULL, OPT_CONSOLE},
         {"battery", required_argument, NULL, OPT_BATTERY},
@@ -244,6 +250,13 @@ int main(int argc, char **argv)
         case OPT_FAST: picocalc_sim_opts.fast = true; break;
         case OPT_PROTECTION: picocalc_sim_opts.protection = true; break;
         case OPT_LCD_WARN_ONLY: picocalc_sim_opts.lcd_warn_only = true; break;
+        case OPT_KBD_FIRMWARE:
+            if (!southbridge_firmware_known(optarg)) {
+                fprintf(stderr, "--kbd-firmware takes 1.2, 1.4, 1.6, 1.7 or jcs, not '%s'\n", optarg);
+                return 2;
+            }
+            picocalc_sim_opts.kbd_firmware = optarg;
+            break;
         case OPT_UNTHROTTLED: picocalc_sim_opts.unthrottled = true; break;
         case OPT_CONSOLE: picocalc_sim_opts.console = true; break;
         case OPT_BATTERY: picocalc_sim_opts.battery = atoi(optarg); break;

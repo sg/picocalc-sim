@@ -75,7 +75,7 @@ enum { FLASH_DEFAULT, FLASH_MEMORY, FLASH_FILE };
 
 // The options the machine reads only as it starts.
 struct start_options {
-    std::string board, rom, rp2350_rom, flash_file, usbip;
+    std::string board, rom, rp2350_rom, flash_file, usbip, kbd_firmware;
     int flash = FLASH_DEFAULT;
     bool fast = false, protection = false, trace = false, no_wifi = false;
     std::vector<access_point> aps;
@@ -84,7 +84,8 @@ struct start_options {
     // Rows left empty are not passed on, so they change nothing.
     bool operator==(const start_options &o) const
     {
-        return board == o.board && rom == o.rom && rp2350_rom == o.rp2350_rom && flash == o.flash &&
+        return board == o.board && rom == o.rom && rp2350_rom == o.rp2350_rom && kbd_firmware == o.kbd_firmware &&
+               flash == o.flash &&
                flash_file == o.flash_file && usbip == o.usbip && fast == o.fast &&
                protection == o.protection && trace == o.trace && no_wifi == o.no_wifi && named(aps) == named(o.aps) &&
                filled(forwards) == filled(o.forwards);
@@ -108,7 +109,7 @@ start_options pending, applied;
 // What picocalc_sim_opts points at; kept apart from pending, so editing a setting never moves a
 // string that the machine may still read.
 struct {
-    std::string board, rom, rp2350_rom, flash, card, shots, wav, usbip;
+    std::string board, rom, rp2350_rom, flash, card, shots, wav, usbip, kbd_firmware;
     std::string aps[16], forwards[16];
 } store;
 
@@ -161,6 +162,8 @@ start_options from_opts()
         s.rom = o.rom_path;
     if (o.rp2350_rom_path)
         s.rp2350_rom = o.rp2350_rom_path;
+    if (o.kbd_firmware)
+        s.kbd_firmware = o.kbd_firmware;
     if (o.flash_path && !strcmp(o.flash_path, "none"))
         s.flash = FLASH_MEMORY;
     else if (o.flash_path) {
@@ -233,6 +236,8 @@ void remember_start_options(const start_options &was, const start_options &now)
         remember("rom", now.rom.empty() ? nullptr : now.rom.c_str());
     if (now.rp2350_rom != was.rp2350_rom)
         remember("rp2350-rom", now.rp2350_rom.empty() ? nullptr : now.rp2350_rom.c_str());
+    if (now.kbd_firmware != was.kbd_firmware)
+        remember("kbd-firmware", now.kbd_firmware.empty() ? nullptr : now.kbd_firmware.c_str());
     if (now.flash != was.flash || now.flash_file != was.flash_file)
         remember("flash", now.flash == FLASH_MEMORY                          ? "none"
                           : now.flash == FLASH_FILE && !now.flash_file.empty() ? now.flash_file.c_str()
@@ -266,6 +271,8 @@ void to_opts(const start_options &s)
     o.rom_path = store.rom.empty() ? nullptr : store.rom.c_str();
     store.rp2350_rom = s.rp2350_rom;
     o.rp2350_rom_path = store.rp2350_rom.empty() ? nullptr : store.rp2350_rom.c_str();
+    store.kbd_firmware = s.kbd_firmware;
+    o.kbd_firmware = store.kbd_firmware.empty() ? nullptr : store.kbd_firmware.c_str();
     store.flash = s.flash == FLASH_MEMORY ? "none" : s.flash_file;
     o.flash_path = s.flash == FLASH_DEFAULT || store.flash.empty() ? nullptr : store.flash.c_str();
     store.usbip = s.usbip;
@@ -1474,6 +1481,20 @@ void machine_tab()
     if (kind == 3)
         path_field("ROM file", "bootrom-combined.bin", &pending.rp2350_rom, PICK_RP2350_ROM);
     ImGui::EndDisabled();
+
+    // 1.7 answers as 1.6 does, so it is not offered apart
+    static const char *const firmware_names[] = {"1.6", "1.4", "1.2", "jcs"};
+    static const char *const firmware_labels[] = {"clockworkpi's 1.6 or 1.7", "clockworkpi's 1.4", "clockworkpi's 1.2",
+                                                  "jcs's rewrite"};
+    int firmware = 0;
+    for (int i = 1; i < 4; i++)
+        if (pending.kbd_firmware == firmware_names[i])
+            firmware = i;
+    if (ImGui::Combo("Keyboard firmware", &firmware, firmware_labels, 4))
+        pending.kbd_firmware = firmware ? firmware_names[firmware] : "";
+    tip("The keyboard controller's firmware. Only 1.6 and later give their version, and 1.2 has no "
+        "power-off; 1.6 rounds the backlights to steps; jcs's rewrite takes backlight steps 0 to 9 and "
+        "power-off and reset with a mode in bits 7-6. Every one sends a held key again from about 300 ms.");
 
     static const char *const places[] = {"In the data folder", "In memory until picocalc-sim quits", "In a file"};
     ImGui::Combo("Flash", &pending.flash, places, 3);

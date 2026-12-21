@@ -799,7 +799,8 @@ The keys are `board`, `rom`, `rp2350-rom` (`A4`, `A2`, `stand-in` or a file), `f
 `none` or `default`), `card` (an image or `none`), `fast`, `protection`, `unthrottled`, `trace`, `console`,
 `no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `terminal` (`usb`, `uart0`, `uart1`
 or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `gdb`, `watch`, `battery`, `charging`, `battery-life`,
-`volume`, `mute`, `scale`, `screen-only`, `always-on-top`, `lcd-warn-only` and `screenshot-dir`; switches take `on`
+`volume`, `mute`, `scale`, `screen-only`, `always-on-top`, `lcd-warn-only`, `kbd-firmware` and
+`screenshot-dir`; switches take `on`
 or `off`. An option given on the command line wins for that run and is not written to the file
 unless it is then changed in the window; the board is the exception, as the one last run is always
 kept. picocalc-sim rewrites the file as settings change, keeping keys it does not know but not
@@ -823,6 +824,7 @@ comments. Headless runs ignore it, so scripts and CI see only their own options.
 | `--lcd-warn-only` | keep an LCD transfer that starts under 40 ns after chip select went high, and only log it |
 | `--unthrottled` | run as fast as the host allows instead of at device speed |
 | `--battery PCT`, `--charging` | what the keyboard controller reports |
+| `--kbd-firmware 1.2\|1.4\|1.6\|1.7\|jcs` | the keyboard controller's firmware (default 1.6; see [How it works](#how-it-works)) |
 | `--battery-life MINUTES` | emulated minutes a full battery lasts, and an empty one takes to charge; 0, the default, keeps the level where it is set |
 | `--scale N` | window scale, 1 to 8 in any step such as 1.5 (default 2) |
 | `--screen-only` | a window of the LCD alone, without the menu bar or terminal; a right-click on it brings up the menus |
@@ -1010,6 +1012,24 @@ number.
   what a PicoCalc did with a driver that left chip select high for about 27 ns between commands in
   cached code: almost nothing it drew appeared. The emulated time of a gap this short is an estimate,
   so `--lcd-warn-only` keeps the transfer and only logs the gap.
+- **Keyboard controller.** Every firmware sends a key that stays down again on the first scan
+  (every 20 ms) after 300 ms and every 120 ms after that, as pressed for keys that type (letters,
+  digits, Enter, Tab, Del, Backspace and the arrows) and as held for the rest, modifiers included;
+  clockworkpi's sends its second one on the very next scan. `--kbd-firmware` chooses what the
+  registers do, as each firmware's source has it:
+
+  | | 1.2 | 1.4 | 1.6 and 1.7 | jcs's rewrite |
+  | --- | --- | --- | --- | --- |
+  | version (`0x01`) | 0 | 0 | `0x16` | `0x09`, and `0xCA` in `0x00` |
+  | screen light (`0x05`) | 0 to 255 | 0 to 255 | 16 to 240 in steps of 16 | a step 0 to 9, or 10 to 255; reads as the step |
+  | keyboard light (`0x0A`) | under 20 is off | under 20 is off | steps of 32, under 32 off | a step 0 to 3, or 4 to 255; reads as the step |
+  | power-off (`0x0E`) | none, reads 0 | after N seconds, at least 6; reads 1 | as 1.4 | bit 7 or 6 and N seconds in bits 5-0 |
+  | reset (`0x08`) | none | after N seconds, or a second after a read | as 1.4 | bit 7 or 6, after the delay in `0x02` bits 3-2 |
+
+  The screen starts fully lit, where clockworkpi's firmware starts it at 32. Not modelled: 1.6's
+  restart of its I2C after 2.5 s without a transfer, jcs's clock registers (`0x13` to `0x17`) and
+  saved settings, and 1.1, which froze the bus on a read sent before any write and turned the
+  screen dark when its light was read.
 - **WiFi.** The SDK drives the CYW43439 over a half-duplex SPI from a PIO program, which is
   recognised and exchanges bits with the chip model directly. The model implements the gSPI bus
   registers and the backplane the radio firmware is downloaded into (the firmware in the UF2 is
@@ -1344,8 +1364,9 @@ Not emulated yet, or not faithfully:
   SRAM, ROM or cached XIP; PIO blocks still see Secure-only GPIOs and each other, DMA channels still
   see Secure-only peripherals' DREQs, and the DMA's own MPU and the security of its registers and
   interrupts are not modelled. OTP reads as unprogrammed apart from the chip ID.
-- Assumptions about the keyboard controller I could not check against hardware are marked in
-  `sim/devices/southbridge.c` (hold after 300 ms, release codes).
+- The keyboard controller follows its firmware's source; what it does on a PicoCalc has been
+  checked only for 1.6's version. Release codes are an assumption, marked in
+  `sim/devices/southbridge.c`.
 
 ## Roadmap
 

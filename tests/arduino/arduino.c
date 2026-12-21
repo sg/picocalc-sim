@@ -144,7 +144,8 @@ int main(void)
     CHECK(!probe(0x2a), "an ACK from 0x2a, where nothing is");
 
     start();
-    bool ok = send(KBD << 1) && send(REG_BKL | REG_WRITE) && send(0x42);
+    // a level firmware 1.6 keeps as it is, since it rounds the screen's light to steps of 16
+    bool ok = send(KBD << 1) && send(REG_BKL | REG_WRITE) && send(0x40);
     stop();
     CHECK(ok, "bit-banged write not acknowledged");
 
@@ -155,7 +156,8 @@ int main(void)
     ok = ok && send(KBD << 1 | 1);
     uint8_t r0 = recv(true), r1 = recv(false);
     stop();
-    CHECK(ok && r0 == REG_VER, "bit-banged read of the version gave %02x %02x (acknowledged: %d)", r0, r1, ok);
+    // firmware 1.6 answers 0 and then its version
+    CHECK(ok && r0 == 0 && r1 == 0x16, "bit-banged read of the version gave %02x %02x (acknowledged: %d)", r0, r1, ok);
 
     i2c_init(i2c1, 100000);
     gpio_set_function(SDA, GPIO_FUNC_I2C);
@@ -163,12 +165,12 @@ int main(void)
     uint8_t reg = REG_VER, hw[2] = {0};
     i2c_write_blocking(i2c1, KBD, &reg, 1, false);
     i2c_read_blocking(i2c1, KBD, hw, 2, false);
-    CHECK(hw[0] == REG_VER && hw[1] == r1, "the I2C block read the version as %02x %02x, bit-banging as %02x %02x",
+    CHECK(hw[0] == r0 && hw[1] == r1, "the I2C block read the version as %02x %02x, bit-banging as %02x %02x",
           hw[0], hw[1], r0, r1);
     reg = REG_BKL;
     i2c_write_blocking(i2c1, KBD, &reg, 1, false);
     i2c_read_blocking(i2c1, KBD, hw, 2, false);
-    CHECK(hw[0] == REG_BKL && hw[1] == 0x42, "the backlight read back as %02x %02x after a bit-banged write of 42",
+    CHECK(hw[0] == REG_BKL && hw[1] == 0x40, "the backlight read back as %02x %02x after a bit-banged write of 40",
           hw[0], hw[1]);
 
     counter(0, 1.0f);
