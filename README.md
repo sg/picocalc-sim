@@ -856,7 +856,10 @@ quit 0
 `key` takes chords such as `ctrl+alt+del`, `shift+up`, `brk` or `f6`. `restart` stops the
 machine and starts it again as a fresh launch with the same options would, so the UF2 given on
 the command line is written again and the card stays in the slot (unlike the menu's Restart).
-`usb on` and `usb off` plug the USB cable in and pull it out, `usb send TEXT` sends text (with
+`card eject` takes the SD card out of its slot and `card insert IMAGE` puts one in, both while the
+machine runs. `pin GPIO 0`, `pin GPIO 1` and `pin GPIO z` drive a pin low or high from outside the
+chip, or stop driving it; an ADC channel whose pin is driven reads as that rail. `usb on` and
+`usb off` plug the USB cable in and pull it out, `usb send TEXT` sends text (with
 `type`'s escapes, plus `\r`) to the firmware's USB serial port, which `--usb-console` opens, and
 `usb copy FILE` copies a UF2 onto a boot ROM's drive once it is mounted. `flash FILE` flashes a UF2
 as dropping it on the window does. `uart0 send TEXT` and `uart1 send TEXT` send text to a UART at

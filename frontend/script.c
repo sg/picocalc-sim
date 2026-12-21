@@ -4,7 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "picocalc-sim/bus.h"
 #include "picocalc-sim/debugger.h"
+#include "picocalc-sim/devices.h"
 #include "picocalc-sim/frontend.h"
 #include "picocalc-sim/sim.h"
 
@@ -15,6 +17,7 @@
 //   usb send <text>      (sends text to the firmware's USB serial port, which --usb-console opens)
 //   usb copy <file>      (copies a UF2 onto the boot ROM's drive once it is mounted)
 //   flash <file>         (flashes a UF2 as dropping it on the window does)
+//   pin <gpio> 0|1|z     (drives a pin from outside the chip, or with z stops driving it)
 //   uart0 send <text>    (sends text to UART0 as a USB-serial adapter on it would; uart1 for UART1)
 //   debug halt|run|detach, debug step|over|out [core], debug write <address> <word>,
 //   debug set <variable or register> [=] <value>, debug wait [ms],
@@ -254,6 +257,24 @@ static void *script_thread(void *arg)
             char err[256];
             if (!picocalc_sim_usb_drive_copy(rest + 5, err, sizeof(err)))
                 picocalc_sim_log("script line %d: %s", lineno, err);
+        } else if (!strcmp(cmd, "pin")) {
+            unsigned pin;
+            char level;
+            // z lets go of the pin, which then follows its own pulls again
+            if (sscanf(rest, "%u %c", &pin, &level) == 2 && strchr("01z", level))
+                picocalc_sim_gpio_drive_input(pin, level == 'z' ? -1 : level - '0');
+            else
+                picocalc_sim_log("script line %d: pin takes a GPIO number and 0, 1 or z", lineno);
+        } else if (!strcmp(cmd, "card") && !strcmp(rest, "eject")) {
+            sdcard_eject(picocalc_sim_picocalc.sd);
+            picocalc_sim_opts.card_path = NULL;
+        } else if (!strcmp(cmd, "card") && !strncmp(rest, "insert ", 7)) {
+            // kept for the life of the run, since a restart puts the same card back
+            char *path = strdup(rest + 7);
+            if (path && sdcard_insert(picocalc_sim_picocalc.sd, path))
+                picocalc_sim_opts.card_path = path;
+            else
+                picocalc_sim_log("script line %d: the card was not put in", lineno);
         } else if (!strcmp(cmd, "flash")) {
             char err[256];
             if (picocalc_sim_flash_uf2(rest, err, sizeof(err)))

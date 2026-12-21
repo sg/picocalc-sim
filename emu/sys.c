@@ -205,14 +205,19 @@ static void reset_peripherals(chip_t *m, uint32_t newly)
 
 static uint32_t adc_sample(chip_t *m, unsigned ch)
 {
-    (void)m;
-    // 3.3 V full scale over 12 bits. ADC3 sees VSYS/3 on a Pico 2; ADC4 is the temperature
-    // sensor at about 27 C.
-    switch (ch) {
-    case 3: return (uint32_t)(5.0 / 3.0 / 3.3 * 4096);
-    case 4: return (uint32_t)(0.706 / 3.3 * 4096);
-    default: return 0;
-    }
+    // 3.3 V full scale over 12 bits. The pins' channels are GPIO26-29 on the chips with 30
+    // GPIOs and GPIO40-47 on those with 48, and the temperature sensor, at about 27 C, is the
+    // channel after them. ADC3 sees VSYS/3 on a Pico 2 and on a Pico Plus 2.
+    bool large = !m->rp2040 && m->board->num_gpio > 30;
+    unsigned temp = large ? 8 : 4, first_pin = large ? 40 : 26;
+    if (ch == temp)
+        return (uint32_t)(0.706 / 3.3 * 4096);
+    if (ch == 3)
+        return (uint32_t)(5.0 / 3.0 / 3.3 * 4096);
+    // a pin that something outside drives is at one rail or the other
+    if (ch < temp && m->gpio[first_pin + ch].ext_driven)
+        return m->gpio[first_pin + ch].ext_level ? 4095 : 0;
+    return 0;
 }
 
 static uint32_t rng32(chip_t *m)
