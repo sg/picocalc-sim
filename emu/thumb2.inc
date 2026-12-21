@@ -754,8 +754,9 @@ static void ldst_single(cpu_t *c, uint32_t pc, uint16_t hw1, uint16_t hw2)
         undefined(c, pc, ((uint32_t)hw1 << 16) | hw2);
         return;
     }
-    // LDRT and STRT make their access as unprivileged code would.
-    if (rn != 15 && (hw2 & 0xf00) == 0xe00 && !(hw1 & 0x80) && !access_ok(c, a, !load, false))
+    // LDRT and STRT make their access as unprivileged code would, where protection is enforced.
+    if (unlikely(c->m->protection) && rn != 15 && (hw2 & 0xf00) == 0xe00 && !(hw1 & 0x80) &&
+        !access_ok(c, a, !load, false))
         return;
     if (load) {
         if (rt == 15 && size != 2) {
