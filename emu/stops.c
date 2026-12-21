@@ -135,15 +135,17 @@ static void changed(void)
 // stop has seen it below, of every sp, so that the stop learns when the stack has come back.
 static void stack_floors(chip_t *m)
 {
-    m->core[0].sp_floor = m->core[1].sp_floor = 0;
+    uint32_t floors[2] = {0, 0};
     for (int i = 0; i < nstops; i++) {
         const stop_t *s = &stops[i];
         for (int core = 0; core < 2 && s->kind == PICOCALC_SIM_STOP_STACK && active(s); core++) {
             uint32_t floor = s->below[core] ? UINT32_MAX : s->limit[core];
-            if (floor > m->core[core].sp_floor)
-                m->core[core].sp_floor = floor;
+            if (floor > floors[core])
+                floors[core] = floor;
         }
     }
+    for (int core = 0; core < 2; core++)
+        cpu_stack_stop(&m->core[core], floors[core]);
 }
 
 void debug_stops_pages(chip_t *m)

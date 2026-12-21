@@ -281,11 +281,12 @@ static void h_add_sp_imm(cpu_t *c, const dop_t *d)
 static inline void sp_check(cpu_t *c)
 {
     if (unlikely(c->r[13] < c->sp_floor))
-        debug_stack_low(c, false);
+        sp_below(c);
 }
 
 static void h_adjust_sp(cpu_t *c, const dop_t *d)
 {
+    c->sp_was = c->r[13];
     c->r[13] += d->imm;
     if ((int32_t)d->imm < 0)
         sp_check(c);
@@ -316,12 +317,15 @@ static void h_push(cpu_t *c, const dop_t *d)
     uint32_t list = d->imm;
     uint32_t a = r[13] - 4 * d->rm;
     uint32_t sp = a;
+    if (!sp_ok(c, sp))
+        return;
     for (int i = 0; i < 15; i++)
         if (list & (1u << i)) {
             st32(c, a, r[i]);
             a += 4;
         }
     if (!c->fault) {
+        c->sp_was = r[13];
         r[13] = sp;
         sp_check(c);
     }
@@ -415,6 +419,8 @@ static void h_ldm_stm(cpu_t *c, const dop_t *d)
             branch_interworking(c, vals[15], d->pc);
         }
     } else {
+        if (rn == 13 && wb && !sp_ok(c, end))
+            return;
         for (int i = 0; i < 15; i++)
             if (list & (1u << i)) {
                 st32(c, a, r[i]);
@@ -464,6 +470,8 @@ static void h_str_w8(cpu_t *c, const dop_t *d)
 {
     uint32_t *r = c->r;
     uint32_t off = r[d->rn] + d->imm;
+    if (d->rn == 13 && (d->lf & LF_B) && !sp_ok(c, off))
+        return;
     st32u(c, (d->lf & LF_A) ? off : r[d->rn], r[d->rd]);
     if ((d->lf & LF_B) && !c->fault)
         r[d->rn] = off;
@@ -484,6 +492,8 @@ static void h_ldrd_strd(cpu_t *c, const dop_t *d)
         r[d->rd] = v1;
         r[d->rm] = v2;
     } else {
+        if (d->rn == 13 && (d->lf & LF_B) && !sp_ok(c, offaddr))
+            return;
         st32(c, a, r[d->rd]);
         st32(c, a + 4, r[d->rm]);
     }
@@ -509,6 +519,7 @@ static void h_branch(cpu_t *c, const dop_t *d)
 #define SP_FORM(name)                                \
     static void name##_sp(cpu_t *c, const dop_t *d) \
     {                                                \
+        c->sp_was = c->r[13];                        \
         name(c, d);                                  \
         sp_check(c);                                 \
     }
@@ -517,6 +528,7 @@ SP_FORM(h_mov_hi)
 SP_FORM(h_ldm_stm)
 SP_FORM(h_ldrd_strd)
 SP_FORM(h_str_w8)
+SP_FORM(h_ldr_w8)
 SP_FORM(h_dp_shifted_reg)
 SP_FORM(h_dp_plain_imm)
 SP_FORM(h_dp_imm)
@@ -529,10 +541,37 @@ static dop_fn sp_plain(dop_fn fn)
            : fn == h_ldm_stm_sp       ? h_ldm_stm
            : fn == h_ldrd_strd_sp     ? h_ldrd_strd
            : fn == h_str_w8_sp        ? h_str_w8
+           : fn == h_ldr_w8_sp        ? h_ldr_w8
            : fn == h_dp_shifted_reg_sp ? h_dp_shifted_reg
            : fn == h_dp_plain_imm_sp  ? h_dp_plain_imm
            : fn == h_dp_imm_sp        ? h_dp_imm
                                       : NULL;
+}
+
+// How far one of those forms moves sp, for the ones that move it by an amount known beforehand.
+static bool sp_delta(const dop_t *d, int32_t *delta)
+{
+    dop_fn fn = d->fn;
+    if (fn == h_ldm_stm_sp) {
+        *delta = (d->lf & LF_C) ? -4 * (int32_t)d->rm : 4 * (int32_t)d->rm;
+        return true;
+    }
+    if (fn == h_ldrd_strd_sp || fn == h_str_w8_sp || fn == h_ldr_w8_sp) {
+        *delta = (int32_t)d->imm;
+        return true;
+    }
+    // ADD and SUB of a constant to sp itself.
+    if (fn == h_dp_imm_sp && d->rn == 13 && (d->rm == 8 || d->rm == 13)) {
+        *delta = d->rm == 8 ? (int32_t)d->imm : -(int32_t)d->imm;
+        return true;
+    }
+    unsigned op = (d->hw1 >> 4) & 0x1f;
+    if (fn == h_dp_plain_imm_sp && (d->hw1 & 0xf) == 13 && (op == 0x00 || op == 0x0a)) {
+        int32_t imm12 = (int32_t)(((uint32_t)(d->hw1 & 0x400) << 1) | ((d->hw2 >> 4) & 0x700) | (d->hw2 & 0xff));
+        *delta = op == 0x00 ? imm12 : -imm12;
+        return true;
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -726,7 +765,9 @@ static void decode_ldm_stm(dop_t *d, uint16_t hw1, uint16_t hw2)
     d->imm = list;
     d->rm = (uint8_t)__builtin_popcount(list);
     d->lf |= (load ? LF_A : 0) | ((hw1 & 0x20) ? LF_B : 0) | ((hw1 & 0x180) == 0x100 ? LF_C : 0);
-    d->fn = !load && d->rn == 13 && (hw1 & 0x20) ? h_ldm_stm_sp : h_ldm_stm;
+    // A load moves sp down only as LDMDB with writeback does.
+    bool lowers = !load || (hw1 & 0x180) == 0x100;
+    d->fn = lowers && d->rn == 13 && (hw1 & 0x20) ? h_ldm_stm_sp : h_ldm_stm;
 }
 
 // The doubleword forms of ldst_dual_excl, which come after its exclusive, TT, SG and table
@@ -741,7 +782,8 @@ static bool decode_ldrd_strd(dop_t *d, uint16_t hw1, uint16_t hw2)
     d->rn = hw1 & 0xf, d->rd = (hw2 >> 12) & 0xf, d->rm = (hw2 >> 8) & 0xf;
     d->imm = (op & 0x08) ? imm : 0u - imm;
     d->lf |= ((op & 0x10) ? LF_A : 0) | ((op & 0x02) ? LF_B : 0) | ((op & 0x01) ? LF_C : 0);
-    d->fn = d->rn == 13 && (op & 0x03) == 0x02 ? h_ldrd_strd_sp : h_ldrd_strd;
+    bool lowers = !(op & 0x01) || !(op & 0x08);
+    d->fn = d->rn == 13 && (op & 0x02) && lowers ? h_ldrd_strd_sp : h_ldrd_strd;
     return true;
 }
 
@@ -752,6 +794,9 @@ static bool decode_ldst_single(dop_t *d, uint16_t hw1, uint16_t hw2)
     bool sign = hw1 & 0x100, load = hw1 & 0x10;
     unsigned size = (hw1 >> 5) & 3, rn = hw1 & 0xf, rt = (hw2 >> 12) & 0xf;
     if (size == 3 || rn == 15 || rt == 15 || sign)
+        return false;
+    // LDRT and STRT check their access as unprivileged code's, which only ldst_single does.
+    if (!(hw1 & 0x80) && (hw2 & 0xf00) == 0xe00)
         return false;
     d->rn = rn, d->rd = rt;
     if (hw1 & 0x80) {
@@ -764,7 +809,8 @@ static bool decode_ldst_single(dop_t *d, uint16_t hw1, uint16_t hw2)
         uint32_t imm = hw2 & 0xff;
         d->imm = (hw2 & 0x200) ? imm : 0u - imm;
         d->lf |= ((hw2 & 0x400) ? LF_A : 0) | ((hw2 & 0x100) ? LF_B : 0);
-        d->fn = load ? h_ldr_w8 : rn == 13 && (hw2 & 0x100) ? h_str_w8_sp : h_str_w8;
+        bool to_sp = rn == 13 && (hw2 & 0x100);
+        d->fn = load ? (to_sp && !(hw2 & 0x200) ? h_ldr_w8_sp : h_ldr_w8) : to_sp ? h_str_w8_sp : h_str_w8;
         return true;
     }
     return false;
@@ -774,9 +820,9 @@ static bool decode_ldst_single(dop_t *d, uint16_t hw1, uint16_t hw2)
 // forms decoded here instead.
 static bool decode32(dop_t *d, uint32_t pc, uint16_t hw1, uint16_t hw2)
 {
-    // vpush is the one coprocessor instruction that lowers sp.
+    // VPUSH and VLDMDB with writeback are the coprocessor instructions that lower sp.
     bool to_sp = ((hw2 >> 8) & 0xf) == 13;
-    d->fn = (hw1 & 0xffbf) == 0xed2d ? h_exec32_sp : h_exec32;
+    d->fn = (hw1 & 0xffaf) == 0xed2d ? h_exec32_sp : h_exec32;
     switch ((hw1 >> 11) & 3) {
     case 1:
         if ((hw1 & 0x0600) == 0x0000) {
@@ -824,8 +870,9 @@ static bool decode32(dop_t *d, uint32_t pc, uint16_t hw1, uint16_t hw2)
         return false;
     case 3:
         if ((hw1 & 0x0e00) == 0x0800) {
+            // What is left of the forms that write sp back lower: bytes, halfwords and LDRT.
             if (!decode_ldst_single(d, hw1, hw2))
-                d->fn = h_ldst_single;
+                d->fn = (hw1 & 0x8f) == 13 && (hw2 & 0xb00) == 0x900 ? h_exec32_sp : h_ldst_single;
         } else if ((hw1 & 0x0f00) == 0x0a00)
             d->fn = h_dp_register;
         else if ((hw1 & 0x0f80) == 0x0b00)
@@ -1103,6 +1150,8 @@ static void block_run(cpu_t *c, block_t *b, uint64_t until)
             if (c->itstate || c->state != CPU_RUN || c->ns || m->code_flush)
                 break;
             uint32_t npc = c->r[15];
+            if (unlikely(!runs_unchecked(c, npc)))
+                break;
             unsigned k = npc == next ? 0 : 1;
             block_t *nb = b->link[k];
             if (b->link_pc[k] != npc || !block_still(m, nb, npc)) {

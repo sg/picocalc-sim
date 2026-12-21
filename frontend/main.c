@@ -45,6 +45,8 @@ static void usage(const char *argv0)
            "                         on it brings up the menus\n"
            "      --always-on-top    keep the window above other windows\n"
            "      --fast             run SPI, I2C and UART transfers instantly\n"
+           "      --protection       enforce the RP2350's stack limits, privilege and MPUs, which\n"
+           "                         slows firmware that uses them, nearly twice for some\n"
            "      --unthrottled      run as fast as the host allows instead of at device speed\n"
            "      --console          print what the firmware sends on UART0\n"
            "      --battery PCT      battery level the keyboard controller reports (default 85)\n"
@@ -134,6 +136,7 @@ int main(int argc, char **argv)
         OPT_HEADLESS = 256,
         OPT_SCALE,
         OPT_FAST,
+        OPT_PROTECTION,
         OPT_UNTHROTTLED,
         OPT_CONSOLE,
         OPT_BATTERY,
@@ -178,6 +181,7 @@ int main(int argc, char **argv)
         {"timeout", required_argument, NULL, 't'},
         {"scale", required_argument, NULL, OPT_SCALE},
         {"fast", no_argument, NULL, OPT_FAST},
+        {"protection", no_argument, NULL, OPT_PROTECTION},
         {"unthrottled", no_argument, NULL, OPT_UNTHROTTLED},
         {"console", no_argument, NULL, OPT_CONSOLE},
         {"battery", required_argument, NULL, OPT_BATTERY},
@@ -232,6 +236,7 @@ int main(int argc, char **argv)
             break;
         }
         case OPT_FAST: picocalc_sim_opts.fast = true; break;
+        case OPT_PROTECTION: picocalc_sim_opts.protection = true; break;
         case OPT_UNTHROTTLED: picocalc_sim_opts.unthrottled = true; break;
         case OPT_CONSOLE: picocalc_sim_opts.console = true; break;
         case OPT_BATTERY: picocalc_sim_opts.battery = atoi(optarg); break;

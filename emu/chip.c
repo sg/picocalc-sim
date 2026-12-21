@@ -175,6 +175,20 @@ uint8_t *xip_translate(chip_t *m, uint32_t addr)
     return m->flash + (off & (m->flash_size - 1));
 }
 
+static uintptr_t run_tag(const chip_t *m, uint32_t page)
+{
+    return (uintptr_t)((page << 16) < XIP_BASE ? m->rom_gen : m->code_gen) + 1;
+}
+
+void chip_flash_changed(chip_t *m)
+{
+    m->code_gen++;
+    for (uint32_t p = XIP_BASE >> 16; p < 0x2000; p++)
+        if (m->xpage[p])
+            m->xpage[p] = run_tag(m, p);
+    cpu_flash_changed(m);
+}
+
 void chip_rebuild_pages(chip_t *m)
 {
     memset(m->rpage, 0, sizeof(m->rpage));
@@ -213,6 +227,9 @@ void chip_rebuild_pages(chip_t *m)
     // A core part-way through a predecoded block must look at memory again before going on.
     m->core[0].check_exc = m->core[1].check_exc = true;
     m->code_gen++;
+    for (uint32_t p = 0; p < 0x10000; p++)
+        m->xpage[p] = m->rpage[p] ? run_tag(m, p) : 0;
+    cpu_pages_changed(m);
 }
 
 uint32_t xip_access(chip_t *m, uint32_t addr)
@@ -683,6 +700,8 @@ static __attribute__((noinline)) uint32_t bus_read_decode(cpu_t *c, uint32_t add
     // Non-secure state has no pages, so each of its accesses arrives here to be checked.
     if (unlikely(c->ns) && !cpu_ns_access(c, addr))
         return 0;
+    if (unlikely(c->prot) && !cpu_access_ok(c, addr, false))
+        return 0;
     if (!bus_filter(m, c, addr)) {
         bus_error(c, addr, false);
         return 0;
@@ -702,7 +721,7 @@ uint32_t bus_read(cpu_t *c, uint32_t addr, int size)
     // decode, which would arrive at the same call, and its stack frame, while ACCESSCTRL lets any
     // Secure access to them through.
     uint32_t v;
-    if ((addr & 0xffff0000u) == 0x400b0000u && likely(m->ac_timer_open && !c->bus_ns)) {
+    if ((addr & 0xffff0000u) == 0x400b0000u && likely(m->ac_timer_open && !c->bus_ns && !c->prot)) {
         c->cyc += 2;
         v = extract(timer_read(m, &m->timer[(addr >> 15) & 1], addr & 0xffc, false), addr, size);
     } else {
@@ -717,6 +736,8 @@ void bus_write(cpu_t *c, uint32_t addr, uint32_t v, int size)
 {
     chip_t *m = c->m;
     if (unlikely(c->ns) && !cpu_ns_access(c, addr))
+        return;
+    if (unlikely(c->prot) && !cpu_access_ok(c, addr, true))
         return;
     touch_now(m, c);
     if (!bus_filter(m, c, addr)) {

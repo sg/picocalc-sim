@@ -792,7 +792,7 @@ scale = 3
 ```
 
 The keys are `board`, `rom`, `rp2350-rom` (`A4`, `A2`, `stand-in` or a file), `flash` (a file,
-`none` or `default`), `card` (an image or `none`), `fast`, `unthrottled`, `trace`, `console`,
+`none` or `default`), `card` (an image or `none`), `fast`, `protection`, `unthrottled`, `trace`, `console`,
 `no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `terminal` (`usb`, `uart0`, `uart1`
 or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `gdb`, `watch`, `battery`, `charging`, `battery-life`,
 `volume`, `mute`, `scale`, `screen-only`, `always-on-top` and `screenshot-dir`; switches take `on`
@@ -815,6 +815,7 @@ comments. Headless runs ignore it, so scripts and CI see only their own options.
 | `-c`, `--card IMAGE` / `--no-card` | SD card image, or an empty slot |
 | `--console` | print UART0 output, as a serial adapter on the PicoCalc's header would show |
 | `--fast` | SPI, I2C and UART transfers complete instantly |
+| `--protection` | enforce the RP2350's stack limits, privilege and MPUs (see [How it works](#how-it-works)), which slows firmware that uses them |
 | `--unthrottled` | run as fast as the host allows instead of at device speed |
 | `--battery PCT`, `--charging` | what the keyboard controller reports |
 | `--battery-life MINUTES` | emulated minutes a full battery lasts, and an empty one takes to charge; 0, the default, keeps the level where it is set |
@@ -922,6 +923,33 @@ number.
   one state to the other, which stack and clear the Secure registers before a Non-secure handler
   runs. Non-secure code is always stepped one instruction at a time, as each access it makes is
   checked against the SAU and IDAU; Secure code keeps the blocks and native code.
+- **Protection.** With `--protection`, or "Enforce stack limits, privilege and the MPU" in
+  Settings, the Cortex-M33's stack limits, privilege and MPUs are enforced as the processor
+  enforces them, in both security states. Without it they are kept as set and read back, but not
+  enforced, and the log says so once when firmware outside the boot ROM drops privilege or enables
+  an MPU. An instruction that would leave the stack
+  pointer below MSPLIM or PSPLIM is a UsageFault with STKOF and leaves it where it was, and so is
+  an exception whose frame does not fit, which leaves it at the limit; CCR.STKOFHFNMIGN lifts the
+  limits while the priority is HardFault's or higher. As on the processor, MSR to MSP or PSP and a
+  new limit are not judged (only MSR to SP_NS is), and once a stack pointer is below its limit the
+  next instruction to write it faults if it leaves it there. Unprivileged code reads the special
+  registers as zero apart from the flags and CONTROL, its MSR and CPS change only the flags, its
+  accesses to the system control space are BusFaults, and it can use a coprocessor only if CPACR
+  grants it in full. An enabled MPU checks every load, store and instruction fetch with the
+  privilege of the code (LDRT and STRT as unprivileged code's) by AP, XN, PRIVDEFENA and HFNMIENA,
+  an address in two regions or in none having no access: a MemManage fault with DACCVIOL and the
+  address in MMFAR, or IACCVIOL. An exception's frame is written and read with the privilege of the
+  code it belongs to, by the MPU of the state whose stack it is on, so a frame that may not be is
+  MSTKERR or MUNSTKERR, and one where there is no memory a BusFault with STKERR or UNSTKERR; the
+  exception that was being taken stays pending behind that fault, or is taken first with the fault
+  pending, whichever has the higher priority, and a return whose frame cannot be read goes to an
+  exception that is waiting rather than fault, as the processor's tail-chaining does. Firmware
+  that sets no limit, drops no privilege and enables no MPU runs as fast with `--protection` as
+  without it. Blocks and native code go on being used wherever the running code may use a whole
+  64 KB page in one way; a page that MPU regions cover only in part is checked access by access
+  and code in it is stepped, as is all code while the stack pointer is below its limit. So
+  firmware whose regions are smaller than that runs slower: Pimix's test of its processes takes
+  nearly twice as long. `tests/protection` checks this.
 - **ACCESSCTRL.** Its bus filters refuse, with a bus error, core and DMA accesses from a manager,
   security level or privilege an endpoint does not admit, at the datasheet's reset permissions (boot
   RAM is Secure only); its own registers want the password and a privileged writer, Non-secure code
@@ -1201,6 +1229,23 @@ nothing differs.
 and `ci/gif-check.py` decodes each file with a decoder of its own and checks that the pictures come
 in that order, 100 ms apart, and fill the run; the two files must also be the same byte for byte.
 
+`tests/protection` is a RAM image with a small kernel of its own that runs code on the process
+stack, privileged or not, and records each fault: its registers, the stacked return address and
+both stack pointers. It checks that each kind of instruction that lowers the stack pointer faults
+at the limit, with the stack pointer and the memory below the limit as they were, and not when it
+ends exactly at the limit; calls that run out of stack; MSR to PSP and to PSPLIM, which fault only
+at the next instruction that leaves the stack pointer below; exception frames that cross PSPLIM and
+MSPLIM, with SVCall left pending and taken after the fault, or first when UsageFault has the lower
+priority; CCR.STKOFHFNMIGN; what unprivileged code reads and cannot write with MRS, MSR and CPS;
+its accesses to the system control space, also with BusFault disabled; CPACR; the MPU on loads,
+stores and fetches by privileged and unprivileged code in regions of each kind, in whole pages of
+one region and outside every region, with and without PRIVDEFENA and HFNMIENA; LDRT and STRT;
+frames the MPU forbids and frames where there is no memory, on entry and on return; the
+Non-secure stack limits, MSR to SP_NS and MSP_NS, BLXNS with no room for what it pushes, and the
+Non-secure MPU; and exclusive loads and stores in the main SRAM and at a peripheral.
+`ci/protection-test.sh` runs it as native code, as blocks and stepped, and wants the same digest
+from all three. `tests/protection/build.sh` rebuilds it with `arm-none-eabi-gcc` alone.
+
 `tests/uart` first fills UART1's transmit FIFO with the transmit interrupt masked, unmasks it, and
 checks that the interrupt comes when the FIFO has drained to its trigger level, also when the level
 is changed after that, while the firmware does nothing but wait. It then checks that input sent to
@@ -1270,9 +1315,19 @@ Not emulated yet, or not faithfully:
   that become due wait until the cores run again.
 - **Windows:** `picocalc-sim-mkcard.exe` and the SD card files window read and write host file names
   in the system code page, so files whose names are not plain ASCII may not copy.
-- Privilege matters only to ACCESSCTRL and TT: otherwise unprivileged code can do whatever
-  privileged code can. The MPU is consulted only by TT, not by loads, stores or fetches. ACCESSCTRL
-  does not filter instruction fetches, or Secure loads and stores that the cores make straight to
+- **Protection** differs from the processor in these ways. An instruction that would cross a stack
+  limit stores nothing, where the processor makes the stores that are at or above the limit, and
+  a load that writes the stack pointer back below its limit has loaded its registers. A frame's
+  floating-point registers are written on entry rather than lazily, so one the MPU forbids is
+  MSTKERR at entry, not MLSPERR later. An exception return goes straight to a waiting exception
+  only when its frame cannot be returned to; otherwise the frame is popped and pushed again, which
+  shows only in the time taken. With an MPU off, the default memory map's execute-never attribute
+  (peripherals and the system space) is not enforced. CPACR is enforced for unprivileged code only: privileged code can use a coprocessor
+  whose field is clear. LDRT and STRT pass ACCESSCTRL with the privilege the core has. STIR and
+  CCR.USERSETMPEND are not implemented. The RP2040's MPU is not applied. The exclusive monitor
+  still wants the store at the very address of the load, where the chip's reserves 16 bytes, and
+  another core's ordinary store does not end a reservation.
+- ACCESSCTRL does not filter instruction fetches, or Secure loads and stores that the cores make straight to
   SRAM, ROM or cached XIP; PIO blocks still see Secure-only GPIOs and each other, DMA channels still
   see Secure-only peripherals' DREQs, and the DMA's own MPU and the security of its registers and
   interrupts are not modelled. OTP reads as unprogrammed apart from the chip ID.

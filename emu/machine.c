@@ -1001,6 +1001,7 @@ static bool start(uf2_file_t *f)
     if (picocalc_sim_opts.usb)
         usbhost_init(&chip);
     chip.trace = picocalc_sim_opts.trace;
+    chip.protection = picocalc_sim_opts.protection;
     g_fast_bus = picocalc_sim_opts.fast;
     if (!picocalc_sim_opts.flash_path) {
         char file[64];

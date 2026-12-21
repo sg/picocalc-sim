@@ -421,10 +421,16 @@ struct chip {
     uint32_t flash_size;
     uint8_t *psram;
     uint32_t psram_size;
+    // The memory behind each 64 KB page that loads and stores can go straight to. These four
+    // tables stay together and in this order: a core reaches them all from the first.
     uint8_t *rpage[0x10000];
     uint8_t *wpage[0x10000];
     // rpage without the XIP windows, whose reads also cost a cache lookup.
     uint8_t *rpage_plain[0x10000];
+    // The pages whose code can run without a check of each fetch: those rpage has. Each holds
+    // one more than the generation that predecoded blocks of ROM or flash there must be of, so
+    // that native code finds out with one comparison that a block is current and may be run.
+    uintptr_t xpage[0x10000];
     bool flash_dirty;
     uint32_t flash_dirty_lo, flash_dirty_hi;
 
@@ -590,6 +596,9 @@ struct chip {
     rp2040_t rp;
 
     bool trace;
+    // Whether stack limits, privilege and the MPU are enforced, and whether the log has said
+    // that firmware set them up while they were not.
+    bool protection, protection_noted;
     // The function names of the image last written, for messages; NULL when there are none.
     const struct elf_symbols *symbols;
     debug_t *dbg;
@@ -608,6 +617,8 @@ void chip_power_on(chip_t *m);
 void chip_reset(chip_t *m, bool watchdog);
 void chip_update_clocks(chip_t *m);
 void chip_rebuild_pages(chip_t *m);
+// Advances code_gen for a change to what flash holds.
+void chip_flash_changed(chip_t *m);
 void chip_irq(chip_t *m, unsigned irq, bool level);
 // Interrupts such as the SIO FIFO and GPIO bank that each core's NVIC sees separately.
 void chip_irq_core(chip_t *m, int core, unsigned irq, bool level);

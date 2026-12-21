@@ -27,7 +27,7 @@ static const char *const known[] = {
     "board",   "rom",     "rp2350-rom", "flash", "card",         "fast",  "unthrottled", "trace",
     "console", "no-wifi", "wifi-ap",    "usb",   "terminal",     "usbip", "forward",     "battery",
     "charging", "volume", "mute",       "scale", "screenshot-dir", "uart0-tcp", "uart1-tcp", "watch",
-    "battery-life", "screen-only", "always-on-top", "gdb",
+    "battery-life", "screen-only", "always-on-top", "gdb", "protection",
 };
 
 static bool is_known(const char *key)
@@ -143,6 +143,8 @@ static void apply(const char *key, const char *v)
         o->flash_path = path_value(v);
     else if (!strcmp(key, "fast"))
         parse_bool(key, v, &o->fast);
+    else if (!strcmp(key, "protection"))
+        parse_bool(key, v, &o->protection);
     else if (!strcmp(key, "unthrottled"))
         parse_bool(key, v, &o->unthrottled);
     else if (!strcmp(key, "trace"))

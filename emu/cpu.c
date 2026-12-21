@@ -33,11 +33,19 @@
 #define UFSR_INVSTATE (1u << 17)
 #define UFSR_INVPC (1u << 18)
 #define UFSR_NOCP (1u << 19)
+#define UFSR_STKOF (1u << 20)
 #define UFSR_UNALIGNED (1u << 24)
 #define UFSR_DIVBYZERO (1u << 25)
 #define BFSR_PRECISERR (1u << 9)
 #define BFSR_IBUSERR (1u << 8)
+#define BFSR_UNSTKERR (1u << 11)
+#define BFSR_STKERR (1u << 12)
 #define BFSR_BFARVALID (1u << 15)
+#define MMFSR_IACCVIOL (1u << 0)
+#define MMFSR_DACCVIOL (1u << 1)
+#define MMFSR_MUNSTKERR (1u << 3)
+#define MMFSR_MSTKERR (1u << 4)
+#define MMFSR_MMARVALID (1u << 7)
 #define SFSR_INVEP (1u << 0)
 #define SFSR_INVIS (1u << 1)
 #define SFSR_INVER (1u << 2)
@@ -55,6 +63,12 @@
 #define AIRCR_SYSRESETREQS (1u << 3)
 #define AIRCR_BFHFNMINS (1u << 13)
 #define AIRCR_PRIS (1u << 14)
+#define CCR_STKOFHFNMIGN (1u << 10)
+#define MPU_ENABLE 1u
+#define MPU_HFNMIENA 2u
+#define MPU_PRIVDEFENA 4u
+// With EXC_USAGEFAULT in fault_exc, marks the fault as a stack limit's rather than an alignment's.
+#define FAULT_STKOF 0x80u
 #define CONTROL_SFPA 8u
 #define FPCCR_TS (1u << 26)
 #define FNC_RETURN 0xfeffffffu
@@ -106,6 +120,63 @@ static void fault_unaligned(cpu_t *c)
         c->fault_exc = EXC_USAGEFAULT;
         ufsr_set(c, UFSR_UNALIGNED);
     }
+}
+
+// A load, store or exception frame that an MPU forbids: MemManage for the state the MPU belongs to.
+static void flag_mem_fault(cpu_t *c, bool secure, uint32_t mmfsr, uint32_t a)
+{
+    if (c->fault)
+        return;
+    c->fault = true;
+    c->check_exc = true;
+    c->fault_exc = EXC_MEMMANAGE;
+    *(secure ? &c->cfsr : &c->cfsr_ns) |= mmfsr;
+    if (mmfsr & MMFSR_MMARVALID)
+        *(secure ? &c->mmfar : &c->mmfar_ns) = a;
+    if (c->m->trace)
+        emu_log("core %d MPU forbids access to %08x (pc %08x)", c->id, a, c->r[15]);
+}
+
+// Whether an instruction may move sp to v, where it is below sp_floor: not below the limit of the
+// stack in use, which flags the UsageFault. A stack stop's floor alone lets it go on.
+static __attribute__((noinline)) bool sp_low(cpu_t *c, uint32_t v)
+{
+    if (!c->sp_lim || v >= c->sp_lim)
+        return true;
+    if (!c->fault) {
+        c->fault = true;
+        c->check_exc = true;
+        c->fault_exc = EXC_USAGEFAULT | FAULT_STKOF;
+        ufsr_set(c, UFSR_STKOF);
+    }
+    return false;
+}
+
+// For an instruction that stores at sp and writes sp back, with v the new sp: nothing is stored
+// when the stack's limit forbids v.
+static inline bool sp_ok(cpu_t *c, uint32_t v)
+{
+    return likely(v >= c->sp_floor) || sp_low(c, v);
+}
+
+// Whether sp is below the limit of its stack, where only something the limit does not judge can
+// have put it: an MSR, a new limit, another stack or an exception return. The core is stepped
+// until sp is back above, so that every instruction that then writes sp is judged.
+static inline bool sp_under(const cpu_t *c)
+{
+    return unlikely(c->r[13] < c->sp_lim);
+}
+
+// After an instruction that left sp below sp_floor: one that wrote sp and left it below the
+// stack's limit is undone and faults, and otherwise a stack stop hears of it.
+static __attribute__((noinline)) void sp_below(cpu_t *c)
+{
+    if (c->r[13] != c->sp_was && !sp_low(c, c->r[13])) {
+        c->r[13] = c->sp_was;
+        return;
+    }
+    if (c->r[13] < c->sp_stop)
+        debug_stack_low(c, false);
 }
 
 static inline uint32_t ld32(cpu_t *c, uint32_t a)
@@ -573,7 +644,34 @@ static void sp_set(cpu_t *c, bool secure, bool process, uint32_t v)
         *sp_slot(c, secure, process) = v;
 }
 
-static uint8_t *no_pages[0x10000];
+static uint8_t *no_pages[4 * 0x10000];
+
+static void prot_update(cpu_t *c);
+
+_Static_assert(offsetof(chip_t, wpage) == offsetof(chip_t, rpage) + PAGES_W * sizeof(uint8_t *) &&
+                   offsetof(chip_t, rpage_plain) == offsetof(chip_t, rpage) + PAGES_PLAIN * sizeof(uint8_t *) &&
+                   offsetof(chip_t, xpage) == offsetof(chip_t, rpage) + PAGES_X * sizeof(uint8_t *) &&
+                   sizeof(uintptr_t) == sizeof(uint8_t *),
+               "the page tables must be adjacent");
+
+static void use_pages(cpu_t *c, uint8_t **tables)
+{
+    c->rpage = tables;
+    c->wpage = tables + PAGES_W;
+}
+
+// The chip's own page tables, which a core uses in Secure state while no MPU applies to it.
+static void chip_pages(cpu_t *c)
+{
+    use_pages(c, c->m->rpage);
+}
+
+// Whether the core may run the code at pc as predecoded blocks and native code, which do not
+// check each fetch.
+static inline bool runs_unchecked(const cpu_t *c, uint32_t pc)
+{
+    return c->rpage[PAGES_X + (pc >> 16)] != NULL;
+}
 
 // Changes the security state with r[13] already saved, and makes the predecoded blocks and native
 // code, which run only Secure code, hand over to stepping.
@@ -581,10 +679,13 @@ static void switch_state(cpu_t *c, bool ns)
 {
     c->ns = ns;
     c->bus_ns = ns || (c->id == 1 && (c->m->accessctrl[1] & 2));
-    c->rpage = ns ? no_pages : c->m->rpage;
-    c->wpage = ns ? no_pages : c->m->wpage;
+    if (ns)
+        use_pages(c, no_pages);
+    else
+        chip_pages(c);
     c->fw_size = 0;
     c->check_exc = true;
+    prot_update(c);
 }
 
 static void set_state(cpu_t *c, bool ns)
@@ -731,6 +832,253 @@ static int exec_priority(const cpu_t *c, bool with_masks)
     return boost < p ? boost : p;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Stack limits, privilege and the MPU
+//
+// Firmware that uses none of them pays nothing: prot_used stays clear, sp_floor is only a stack
+// stop's, and the cores keep the chip's page tables. Once one is in use prot_update works out,
+// after every change of mode, state, mask or register that matters, which limit sp has and which
+// pages the running code may use without a check of each access.
+
+// IsReqExcPriNeg(): whether NMI, HardFault or FAULTMASK holds a state's priority below zero.
+static bool req_pri_neg(const cpu_t *c, bool secure)
+{
+    return ((secure ? c->faultmask : c->faultmask_ns) & 1) || exc_active_for(c, EXC_NMI, secure) ||
+           exc_active_for(c, EXC_HARDFAULT, secure);
+}
+
+// LookUpSPLim(): the limit of one of the stacks, or 0 with none set or with CCR.STKOFHFNMIGN
+// lifting it.
+static uint32_t sp_limit(const cpu_t *c, bool secure, bool process)
+{
+    if (!c->v8)
+        return 0;
+    uint32_t lim = secure ? (process ? c->psplim : c->msplim) : (process ? c->psplim_ns : c->msplim_ns);
+    if (lim && ((secure ? c->ccr : c->ccr_ns) & CCR_STKOFHFNMIGN) && req_pri_neg(c, secure))
+        return 0;
+    return lim;
+}
+
+// Whether a state's MPU applies to the running code: enabled, and not set aside by a clear
+// HFNMIENA while the priority is below zero. The RP2040's MPU, of the older kind, is not applied.
+static bool mpu_applies(const cpu_t *c, bool secure)
+{
+    uint32_t ctrl = c->mpu[secure ? 0 : 1].ctrl;
+    return c->v8 && (ctrl & MPU_ENABLE) && ((ctrl & MPU_HFNMIENA) || exec_priority(c, true) >= 0);
+}
+
+// MPUCheck(): whether a state's MPU has a mapping for a, with its access permissions and whether
+// it is execute-never. The private peripheral bus always has the default map's.
+static bool mpu_check(const cpu_t *c, uint32_t a, bool priv, bool secure, unsigned *ap, bool *xn, unsigned *region,
+                      bool *region_valid)
+{
+    const mpu_t *u = &c->mpu[secure ? 0 : 1];
+    unsigned top = a >> 29;
+    *ap = 1;
+    *xn = top == 2 || top >= 5;
+    *region = 0;
+    *region_valid = false;
+    if ((a >> 20) == 0xe00 || !mpu_applies(c, secure))
+        return true;
+    bool hit = (u->ctrl & MPU_PRIVDEFENA) && priv, matched = false;
+    for (unsigned i = 0; i < 8; i++) {
+        uint32_t rbar = u->rbar[i], rlar = u->rlar[i];
+        if (!(rlar & 1) || a < (rbar & ~0x1fu) || a > (rlar | 0x1fu))
+            continue;
+        if (matched) {
+            *region_valid = false;
+            *region = 0;
+            hit = false;
+        } else {
+            matched = true;
+            *ap = (rbar >> 1) & 3;
+            *xn = (rbar & 1) || top == 7;
+            *region = i;
+            *region_valid = true;
+            hit = true;
+        }
+    }
+    return hit;
+}
+
+// CheckPermission() for a load or store.
+static bool mpu_allows(const cpu_t *c, uint32_t a, bool priv, bool secure, bool write)
+{
+    unsigned ap, region;
+    bool xn, region_valid;
+    return mpu_check(c, a, priv, secure, &ap, &xn, &region, &region_valid) && (priv || (ap & 1)) &&
+           !(write && (ap & 2));
+}
+
+#define PG_R 1u
+#define PG_W 2u
+#define PG_X 4u
+
+// What the Secure MPU lets code of one privilege do with every byte of the 64 KB page at base: no
+// PG_ bits if its regions give the page's parts different answers.
+static unsigned mpu_page_perm(const cpu_t *c, uint32_t base, bool priv)
+{
+    const mpu_t *u = &c->mpu[0];
+    unsigned top = base >> 29, n = 0, ap = 1;
+    bool xn = top == 2 || top >= 5;
+    for (unsigned i = 0; i < 8; i++) {
+        uint32_t rbar = u->rbar[i], rlar = u->rlar[i], lo = rbar & ~0x1fu, hi = rlar | 0x1fu;
+        if (!(rlar & 1) || hi < base || lo > base + 0xffffu)
+            continue;
+        if (lo > base || hi < base + 0xffffu)
+            return 0;
+        n++;
+        ap = (rbar >> 1) & 3;
+        xn = (rbar & 1) || top == 7;
+    }
+    if (n > 1 || (!n && !((u->ctrl & MPU_PRIVDEFENA) && priv)))
+        return 0;
+    bool read = priv || (ap & 1);
+    return (read ? PG_R : 0) | (read && !(ap & 2) ? PG_W : 0) | (read && !xn ? PG_X : 0);
+}
+
+// The chip's page tables less the pages that the Secure MPU does not let code of one privilege
+// use whole. What is missing goes the slow way, as peripherals do, where each access is checked.
+struct cpu_view {
+    uint8_t *page[4 * 0x10000];
+    // The state of the MPU and of the chip's tables that this was made from, and how many pages
+    // it then covered.
+    uint32_t mpu_gen, page_gen, top;
+};
+
+// Counts the changes to the chip's page tables, and one more than the highest page they have.
+static uint32_t page_gen = 1, page_top = 0x10000;
+
+static struct cpu_view *view_for(cpu_t *c, bool priv)
+{
+    chip_t *m = c->m;
+    struct cpu_view *v = c->view[priv];
+    if (!v && !(v = c->view[priv] = calloc(1, sizeof(*v))))
+        return NULL;
+    if (v->mpu_gen == c->mpu_gen && v->page_gen == page_gen)
+        return v;
+    uint32_t top = v->top > page_top ? v->top : page_top;
+    for (uint32_t i = 0; i < top; i++) {
+        unsigned perm = m->rpage[i] || m->wpage[i] ? mpu_page_perm(c, i << 16, priv) : 0;
+        v->page[i] = (perm & PG_R) ? m->rpage[i] : NULL;
+        v->page[PAGES_W + i] = (perm & PG_W) ? m->wpage[i] : NULL;
+        v->page[PAGES_PLAIN + i] = (perm & PG_R) ? m->rpage_plain[i] : NULL;
+        v->page[PAGES_X + i] = (perm & PG_X) ? (uint8_t *)m->xpage[i] : NULL;
+    }
+    v->mpu_gen = c->mpu_gen;
+    v->page_gen = page_gen;
+    v->top = page_top;
+    return v;
+}
+
+// Works out again what depends on the core's mode, security state, CONTROL, FAULTMASK, stack
+// limits and MPU: the limit of the stack in use and the page tables the running code goes by.
+// Firmware has set up something that protection depends on: what. Without --protection it is
+// kept as set but not enforced, so firmware runs as fast as if it had not; what is logged once,
+// unless it is NULL or the boot ROM, which enables the MPU for a moment, set it up.
+static void prot_start(cpu_t *c, const char *what)
+{
+    if (c->m->protection) {
+        c->prot_used = true;
+        return;
+    }
+    if (what && !c->m->protection_noted && c->r[15] >= ROM_SIZE) {
+        c->m->protection_noted = true;
+        emu_log("core %d %s at pc %08x, which is not enforced without --protection", c->id, what, c->r[15]);
+    }
+}
+
+static void prot_update(cpu_t *c)
+{
+    if (likely(!c->prot_used))
+        return;
+    bool secure = !c->ns, priv = privileged(c, secure), mpu = mpu_applies(c, secure);
+    uint8_t **pages = c->rpage;
+    c->prot_stale = false;
+    c->sp_lim = sp_limit(c, secure, use_psp(c));
+    c->sp_floor = c->sp_lim > c->sp_stop ? c->sp_lim : c->sp_stop;
+    // A new stack is not a move of sp for its limit to judge.
+    c->sp_was = c->r[13];
+    c->prot = (uint8_t)((priv ? 0 : PROT_UNPRIV) | (mpu ? PROT_MPU : 0));
+    c->fw_size = 0;
+    if (c->ns)
+        return;
+    struct cpu_view *v = mpu ? view_for(c, priv) : NULL;
+    if (v)
+        use_pages(c, v->page);
+    else if (mpu)
+        use_pages(c, no_pages);
+    else
+        chip_pages(c);
+    // A block part-way through must ask again whether the core may run it.
+    if (c->rpage != pages || sp_under(c))
+        c->check_exc = true;
+}
+
+// Something the MPU's answers depend on has changed: every access is checked until the core next
+// looks for exceptions, when the page tables are made again.
+static void prot_changed(cpu_t *c)
+{
+    if (!c->prot_used)
+        return;
+    c->prot_stale = true;
+    c->check_exc = true;
+    if (!c->ns && (c->prot & PROT_MPU))
+        use_pages(c, no_pages);
+}
+
+static bool access_ok(cpu_t *c, uint32_t a, bool write, bool priv)
+{
+    bool secure = !c->ns;
+    if (!mpu_allows(c, a, priv, secure, write)) {
+        flag_mem_fault(c, secure, MMFSR_DACCVIOL | MMFSR_MMARVALID, a);
+        return false;
+    }
+    // Only privileged code reaches the private peripheral bus.
+    if (!priv && (a >> 20) == 0xe00) {
+        if (c->m->trace)
+            emu_log("core %d unprivileged access to %08x (pc %08x)", c->id, a, c->r[15]);
+        if (!c->fault) {
+            c->fault = true;
+            c->check_exc = true;
+            c->cfsr |= BFSR_PRECISERR | BFSR_BFARVALID;
+            c->bfar = a;
+        }
+        return false;
+    }
+    return true;
+}
+
+bool cpu_access_ok(cpu_t *c, uint32_t a, bool write)
+{
+    return access_ok(c, a, write, privileged(c, !c->ns));
+}
+
+void cpu_pages_changed(chip_t *m)
+{
+    page_gen++;
+    for (page_top = 0x10000; page_top && !m->rpage[page_top - 1] && !m->wpage[page_top - 1]; page_top--)
+        ;
+    for (int i = 0; i < 2; i++)
+        prot_changed(&m->core[i]);
+}
+
+void cpu_flash_changed(chip_t *m)
+{
+    for (int i = 0; i < 4; i++) {
+        struct cpu_view *v = m->core[i >> 1].view[i & 1];
+        for (uint32_t p = XIP_BASE >> 16; v && p < 0x2000; p++)
+            if (v->page[PAGES_X + p])
+                v->page[PAGES_X + p] = (uint8_t *)m->xpage[p];
+    }
+}
+
+void cpu_stack_stop(cpu_t *c, uint32_t floor)
+{
+    c->sp_stop = floor;
+    c->sp_floor = c->sp_lim > floor ? c->sp_lim : floor;
+}
+
 static void active_irq_mask(const cpu_t *c, uint32_t out[2])
 {
     out[0] = (c->active[0] >> 16) | (c->active[1] << 16);
@@ -744,6 +1092,18 @@ static __attribute__((noinline)) unsigned best_pending_full(cpu_t *c, int *prio,
     unsigned best = 0;
     int bp = 1000;
     bool bs = true;
+    // A lower number comes first at equal priority, so the faults and SVCall lead.
+    for (unsigned k = 0; k < 2; k++)
+        for (uint32_t p = k ? c->pend_sys_ns : c->pend_sys; p; p &= p - 1) {
+            unsigned n = (unsigned)__builtin_ctz(p);
+            bool s = !k && exc_targets_secure(c, n, true);
+            int q = exc_priority(c, n, s, false);
+            if (q < bp) {
+                bp = q;
+                best = n;
+                bs = s;
+            }
+        }
     // PendSV before SysTick and Secure before Non-secure at equal priority.
     const bool pending[4] = {c->pend_pendsv, c->pend_pendsv_ns, c->pend_systick, c->pend_systick_ns};
     for (unsigned k = 0; k < 4; k++) {
@@ -794,7 +1154,8 @@ static unsigned best_pending(cpu_t *c, int *prio, bool *secure)
     _Static_assert(offsetof(cpu_t, pend_systick_ns) == offsetof(cpu_t, pend_pendsv) + 3, "flags must be adjacent");
     uint32_t banked;
     memcpy(&banked, &c->pend_pendsv, sizeof(banked));
-    if (unlikely(banked | c->nvic_itns[0] | c->nvic_itns[1] | ((c->aircr | c->aircr_ns) & 0x400)))
+    if (unlikely(banked | c->pend_sys | c->pend_sys_ns | c->nvic_itns[0] | c->nvic_itns[1] |
+                 ((c->aircr | c->aircr_ns) & 0x400)))
         return best_pending_full(c, prio, secure);
     unsigned best = 0;
     int bp = 1000;
@@ -842,43 +1203,214 @@ static uint32_t xpsr_value(const cpu_t *c)
     return (c->apsr & 0xf80f0000u) | ((it & 3) << 25) | (((it >> 2) & 0x3f) << 10) | 0x01000000u | c->ipsr;
 }
 
-// PushStack() and ExceptionTaken(): the frame goes on the interrupted state's stack, and an
-// exception that leaves Secure state for a Non-secure handler also stacks r4-r11 under an integrity
-// signature and clears them, so the handler sees none of the Secure state.
+static void set_pending(cpu_t *c, unsigned n, bool secure)
+{
+    if (n == EXC_NMI)
+        c->pend_nmi = true;
+    else if (n == EXC_PENDSV)
+        *(secure ? &c->pend_pendsv : &c->pend_pendsv_ns) = true;
+    else if (n == EXC_SYSTICK)
+        *(secure ? &c->pend_systick : &c->pend_systick_ns) = true;
+    else if (n >= 16)
+        c->nvic_pend[(n - 16) >> 5] |= 1u << ((n - 16) & 31);
+    else
+        *(exc_banked(n) && !secure ? &c->pend_sys_ns : &c->pend_sys) |= 1u << n;
+    c->check_exc = true;
+}
+
+static void clear_pending(cpu_t *c, unsigned n, bool secure)
+{
+    if (n == EXC_NMI)
+        c->pend_nmi = false;
+    else if (n == EXC_PENDSV)
+        *(secure ? &c->pend_pendsv : &c->pend_pendsv_ns) = false;
+    else if (n == EXC_SYSTICK)
+        *(secure ? &c->pend_systick : &c->pend_systick_ns) = false;
+    else if (n < 16)
+        *(exc_banked(n) && !secure ? &c->pend_sys_ns : &c->pend_sys) &= ~(1u << n);
+    else
+        c->nvic_pend[(n - 16) >> 5] &= ~(1u << ((n - 16) & 31));
+}
+
+// Whether a word of an exception's frame may be read or written, by the MPU of the state whose
+// stack it is on and with the privilege of the code the frame belongs to.
+static bool frame_ok(cpu_t *c, uint32_t a, bool secure, bool priv, bool write)
+{
+    if (mpu_allows(c, a, priv, secure, write))
+        return true;
+    flag_mem_fault(c, secure, write ? MMFSR_MSTKERR : MMFSR_MUNSTKERR, a);
+    return false;
+}
+
+// Once one word of a frame has faulted the rest are left alone.
+static void frame_st32(cpu_t *c, uint32_t a, uint32_t v, bool secure, bool priv)
+{
+    if (c->fault || (unlikely(c->prot_used) && !frame_ok(c, a, secure, priv, true)))
+        return;
+    st32(c, a, v);
+}
+
+static uint32_t frame_ld32(cpu_t *c, uint32_t a, bool secure, bool priv)
+{
+    if (c->fault || (unlikely(c->prot_used) && !frame_ok(c, a, secure, priv, false)))
+        return 0;
+    return ld32(c, a);
+}
+
+// The fault that stacking or unstacking left flagged, for the state it goes to. A bus error
+// becomes STKERR or UNSTKERR in place of the syndrome and address of an instruction's access,
+// which cfsr and bfar are from before.
+static unsigned frame_fault(cpu_t *c, bool secure, bool push, uint32_t cfsr, uint32_t bfar, bool *to_secure)
+{
+    unsigned exc = c->fault_exc ? c->fault_exc & 0x7fu : EXC_BUSFAULT;
+    c->fault = false;
+    c->fault_exc = 0;
+    if (exc == EXC_BUSFAULT) {
+        c->cfsr = (c->cfsr & ~0xff00u) | (cfsr & 0xff00u) | (push ? BFSR_STKERR : BFSR_UNSTKERR);
+        c->bfar = bfar;
+    }
+    *to_secure = exc_targets_secure(c, exc, secure);
+    return exc;
+}
+
+// A fault raised while an exception was being entered or returned from becomes a HardFault if it
+// is disabled or cannot preempt the code that was running; false if that locked the core up.
+static bool derived_escalate(cpu_t *c, unsigned *exc, bool *secure, uint32_t pc)
+{
+    static const char *const why[] = {"stack limit crossed by an exception frame", "exception frame the MPU forbids",
+                                      "bus fault on an exception frame", "security violation on an exception frame"};
+    const char *w = why[*exc == EXC_USAGEFAULT ? 0 : *exc == EXC_MEMMANAGE ? 1 : *exc == EXC_BUSFAULT ? 2 : 3];
+    if (c->m->trace)
+        emu_log("core %d %s (pc %08x)", c->id, w, pc);
+    if (c->v8) {
+        bool enabled;
+        switch (*exc) {
+        case EXC_MEMMANAGE: enabled = (*secure ? c->shcsr : c->shcsr_ns) & (1u << 16); break;
+        case EXC_BUSFAULT: enabled = c->shcsr & (1u << 17); break;
+        case EXC_USAGEFAULT: enabled = (*secure ? c->shcsr : c->shcsr_ns) & (1u << 18); break;
+        default: enabled = c->shcsr & (1u << 19); break;
+        }
+        if (enabled && exc_priority(c, *exc, *secure, true) < exec_priority(c, true))
+            return true;
+        c->hfsr |= 1u << 30;
+    }
+    *secure = exc_targets_secure(c, EXC_HARDFAULT, *secure);
+    *exc = EXC_HARDFAULT;
+    if (exc_priority(c, EXC_HARDFAULT, *secure, true) < exec_priority(c, true))
+        return true;
+    c->r[15] = pc;
+    lockup(c, w);
+    return false;
+}
+
+static void exception_taken(cpu_t *c, unsigned n, bool to_secure, uint32_t exc_ret, uint32_t *spp, uint32_t ret,
+                            bool priv, bool tail);
+
+// PushStack(): the frame goes on the interrupted code's stack with that code's privilege. A frame
+// that would cross the stack's limit is not written at all, and sp stops at the limit. A fault
+// here is taken in the exception's place if it has the higher priority, leaving the exception
+// pending, and waits its turn otherwise, as DerivedLateArrival() has it.
 static void exception_entry(cpu_t *c, unsigned n, bool to_secure, uint32_t ret)
 {
     bool from_secure = !c->ns, handler = c->ipsr != 0;
     if (unlikely(c->hist))
         history_note(c, HISTORY_TAKEN(n), 0);
     save_sp(c);
-    uint32_t *spp = sp_slot(c, from_secure, use_psp(c));
+    bool process = use_psp(c), priv = privileged(c, from_secure);
+    uint32_t *spp = sp_slot(c, from_secure, process);
     bool fp = c->v8 && (c->control & 4) && (from_secure || (c->nsacr & (1u << 10)));
     bool fp_callee = fp && from_secure && (c->fpccr & FPCCR_TS);
     uint32_t sp = *spp;
     uint32_t frame_size = 0x20 + (fp ? 0x48 : 0) + (fp_callee ? 0x40 : 0);
     uint32_t align = (sp & 4) ? 1 : 0;
     sp = (sp - frame_size) & ~7u;
-    uint32_t psr = xpsr_value(c) | (align << 9) | (from_secure && (c->control & CONTROL_SFPA) ? 1u << 20 : 0);
-    uint32_t frame[8] = {c->r[0], c->r[1], c->r[2], c->r[3], c->r[12], c->r[14], ret, psr};
-    for (int i = 0; i < 8; i++)
-        st32(c, sp + 4u * i, frame[i]);
-    if (fp) {
-        for (int i = 0; i < 16; i++)
-            st32(c, sp + 0x20 + 4u * i, c->s[i]);
-        st32(c, sp + 0x60, c->fpscr);
-        if (fp_callee)
+    uint32_t lim = unlikely(c->prot_used) ? sp_limit(c, from_secure, process) : 0;
+    uint32_t cfsr = c->cfsr, bfar = c->bfar;
+    unsigned derived = 0;
+    bool derived_secure = false;
+    c->fault = false;
+    c->fault_exc = 0;
+    if (unlikely(sp < lim)) {
+        sp = lim;
+        ufsr_set(c, UFSR_STKOF);
+        derived = EXC_USAGEFAULT;
+        derived_secure = from_secure;
+    } else {
+        uint32_t psr = xpsr_value(c) | (align << 9) | (from_secure && (c->control & CONTROL_SFPA) ? 1u << 20 : 0);
+        uint32_t frame[8] = {c->r[0], c->r[1], c->r[2], c->r[3], c->r[12], c->r[14], ret, psr};
+        for (int i = 0; i < 8; i++)
+            frame_st32(c, sp + 4u * i, frame[i], from_secure, priv);
+        if (fp) {
             for (int i = 0; i < 16; i++)
-                st32(c, sp + 0x68 + 4u * i, c->s[16 + i]);
+                frame_st32(c, sp + 0x20 + 4u * i, c->s[i], from_secure, priv);
+            frame_st32(c, sp + 0x60, c->fpscr, from_secure, priv);
+            if (fp_callee)
+                for (int i = 0; i < 16; i++)
+                    frame_st32(c, sp + 0x68 + 4u * i, c->s[16 + i], from_secure, priv);
+        }
+        if (unlikely(c->fault))
+            derived = frame_fault(c, from_secure, true, cfsr, bfar, &derived_secure);
+    }
+    *spp = sp;
+    bool swapped = false;
+    if (unlikely(derived)) {
+        if (!derived_escalate(c, &derived, &derived_secure, ret))
+            return;
+        int dp = exc_priority(c, derived, derived_secure, false), op = exc_priority(c, n, to_secure, false);
+        swapped = dp != op ? dp < op : derived != n ? derived < n : derived_secure && !to_secure;
+        if (swapped) {
+            set_pending(c, n, to_secure);
+            n = derived;
+            to_secure = derived_secure;
+        } else if (derived != n || derived_secure != to_secure) {
+            set_pending(c, derived, derived_secure);
+        }
     }
     uint32_t exc_ret = 0xffffff80u | EXC_RETURN_DCRS | (from_secure ? EXC_RETURN_S : 0) |
                        (fp ? 0 : EXC_RETURN_FTYPE) | (handler ? 0 : EXC_RETURN_MODE);
-    if (from_secure && !to_secure) {
-        sp -= 0x28;
-        st32(c, sp, 0xfefa125au | (fp ? 0 : 1));
-        for (int i = 0; i < 8; i++)
-            st32(c, sp + 8 + 4u * i, c->r[4 + i]);
+    exception_taken(c, n, to_secure, exc_ret, spp, ret, priv, false);
+    if (unlikely(swapped && c->m->fault_stop))
+        debug_fault_taken(c, n, derived, ret, "fault on an exception frame", false);
+}
+
+// ExceptionTaken(): enters exception n with its frame already on the stack that spp is the pointer
+// of, and exc_ret saying what the frame holds. An exception that leaves Secure state for a
+// Non-secure handler also stacks r4-r11 under an integrity signature and clears them, so the
+// handler sees none of the Secure state. tail is for a fault on the way out of another exception,
+// which takes over the frame that exception was returning to.
+static void exception_taken(cpu_t *c, unsigned n, bool to_secure, uint32_t exc_ret, uint32_t *spp, uint32_t ret,
+                            bool priv, bool tail)
+{
+    bool from_secure = !c->ns;
+    uint32_t sp = *spp;
+    // A Secure frame whose first handler was Non-secure already has r4-r11 under it.
+    bool callee_stacked = tail && !(exc_ret & EXC_RETURN_ES);
+    if (from_secure && !to_secure && !callee_stacked) {
+        uint32_t lim = unlikely(c->prot_used) ? sp_limit(c, true, spp == &c->psp) : 0;
+        uint32_t cfsr = c->cfsr, bfar = c->bfar;
+        unsigned derived = 0;
+        bool derived_secure = true;
+        if (unlikely(sp - 0x28 < lim)) {
+            sp = lim;
+            c->cfsr |= UFSR_STKOF;
+            derived = EXC_USAGEFAULT;
+        } else {
+            sp -= 0x28;
+            frame_st32(c, sp, 0xfefa125au | (exc_ret & EXC_RETURN_FTYPE ? 1 : 0), true, priv);
+            for (int i = 0; i < 8; i++)
+                frame_st32(c, sp + 8 + 4u * i, c->r[4 + i], true, priv);
+            if (unlikely(c->fault))
+                derived = frame_fault(c, true, true, cfsr, bfar, &derived_secure);
+        }
+        if (unlikely(derived) && derived_escalate(c, &derived, &derived_secure, ret))
+            set_pending(c, derived, derived_secure);
     }
+    if (c->v8 && from_secure && to_secure && callee_stacked)
+        exc_ret &= ~EXC_RETURN_DCRS;
+    else
+        exc_ret |= EXC_RETURN_DCRS;
     *spp = sp;
+    exc_ret &= ~(EXC_RETURN_ES | EXC_RETURN_SPSEL);
     if (to_secure)
         exc_ret |= EXC_RETURN_ES;
     if (*control_reg(c, to_secure) & 2)
@@ -901,7 +1433,8 @@ static void exception_entry(cpu_t *c, unsigned n, bool to_secure, uint32_t ret)
     c->control &= ~(4u | CONTROL_SFPA);
     set_active(c, n, to_secure, true);
     c->r[13] = *sp_slot(c, to_secure, false);
-    if (unlikely(c->r[13] < c->sp_floor))
+    prot_update(c);
+    if (unlikely(c->r[13] < c->sp_stop))
         debug_stack_low(c, true);
     c->excl_valid = false;
     c->fault = false;
@@ -979,6 +1512,7 @@ static void exception_return(cpu_t *c, uint32_t exc_ret, uint32_t pc)
             c->sfsr |= SFSR_INVER;
         else
             ufsr_set(c, UFSR_INVPC);
+        prot_update(c);
         take_fault(c, err, pc, "bad exception return");
         return;
     }
@@ -987,29 +1521,77 @@ static void exception_return(cpu_t *c, uint32_t exc_ret, uint32_t pc)
         switch_state(c, !to_secure);
     uint32_t *spp = sp_slot(c, to_secure, to_thread && (*control_reg(c, to_secure) & 2));
     uint32_t sp = *spp;
+    // The frame is read with the privilege of the code it returns to.
+    bool priv = !to_thread || !(*control_reg(c, to_secure) & 1);
+    uint32_t cfsr = c->cfsr, cfsr_ns = c->cfsr_ns, bfar = c->bfar;
+    uint32_t callee[8], frame[8], fpr[33];
     // The callee frame is there if the exception left Secure state for a Non-secure handler.
-    if (to_secure && (!es || !(exc_ret & EXC_RETURN_DCRS))) {
-        if (ld32(c, sp) != (0xfefa125au | (ftype ? 1 : 0))) {
+    bool has_callee = to_secure && (!es || !(exc_ret & EXC_RETURN_DCRS));
+    bool fp_callee = !ftype && to_secure && (c->fpccr & FPCCR_TS);
+    c->fault = false;
+    c->fault_exc = 0;
+    if (has_callee) {
+        uint32_t sig = frame_ld32(c, sp, true, priv);
+        if (!c->fault && sig != (0xfefa125au | (ftype ? 1 : 0))) {
             c->sfsr |= SFSR_INVIS;
             c->ipsr = to_thread ? 0 : c->ipsr;
             load_sp(c);
+            prot_update(c);
             take_fault(c, EXC_SECUREFAULT, pc, "bad integrity signature");
             return;
         }
         for (int i = 0; i < 8; i++)
-            c->r[4 + i] = ld32(c, sp + 8 + 4u * i);
+            callee[i] = frame_ld32(c, sp + 8 + 4u * i, true, priv);
         sp += 0x28;
     }
-    uint32_t frame[8];
     for (int i = 0; i < 8; i++)
-        frame[i] = ld32(c, sp + 4u * i);
+        frame[i] = frame_ld32(c, sp + 4u * i, to_secure, priv);
     if (!ftype) {
         for (int i = 0; i < 16; i++)
-            c->s[i] = ld32(c, sp + 0x20 + 4u * i);
-        c->fpscr = ld32(c, sp + 0x60);
-        if (to_secure && (c->fpccr & FPCCR_TS)) {
+            fpr[i] = frame_ld32(c, sp + 0x20 + 4u * i, to_secure, priv);
+        fpr[32] = frame_ld32(c, sp + 0x60, to_secure, priv);
+        if (fp_callee)
             for (int i = 0; i < 16; i++)
-                c->s[16 + i] = ld32(c, sp + 0x68 + 4u * i);
+                fpr[16 + i] = frame_ld32(c, sp + 0x68 + 4u * i, to_secure, priv);
+    }
+    bool wrong_mode = c->v8 && to_thread == ((frame[7] & 0x1ff) != 0);
+    if (unlikely(c->fault || wrong_mode)) {
+        // The processor goes straight to an exception that is waiting, without reading the frame
+        // (TailChain() comes before PopStack()), so a frame that cannot be returned to is only a
+        // fault when there is none to take.
+        int pp;
+        bool pend_secure;
+        unsigned pend = best_pending(c, &pp, &pend_secure);
+        if (pend && pp < exec_priority(c, true)) {
+            c->cfsr = cfsr;
+            c->cfsr_ns = cfsr_ns;
+            c->bfar = bfar;
+            c->fault = false;
+            c->fault_exc = 0;
+            clear_pending(c, pend, pend_secure);
+            exception_taken(c, pend, pend_secure, exc_ret, spp, pc, priv, true);
+            return;
+        }
+    }
+    if (unlikely(c->fault)) {
+        // The frame stays on its stack, and the fault is entered with it in place of the return.
+        bool fault_secure;
+        unsigned fault = frame_fault(c, to_secure, false, cfsr, bfar, &fault_secure);
+        if (!derived_escalate(c, &fault, &fault_secure, pc))
+            return;
+        exception_taken(c, fault, fault_secure, exc_ret, spp, pc, priv, true);
+        if (unlikely(c->m->fault_stop))
+            debug_fault_taken(c, fault, fault, pc, "fault on an exception frame", false);
+        return;
+    }
+    if (has_callee)
+        for (int i = 0; i < 8; i++)
+            c->r[4 + i] = callee[i];
+    if (!ftype) {
+        memcpy(c->s, fpr, 16 * sizeof(uint32_t));
+        c->fpscr = fpr[32];
+        if (fp_callee) {
+            memcpy(c->s + 16, fpr + 16, 16 * sizeof(uint32_t));
             sp += 0x40;
         }
         sp += 0x68;
@@ -1036,11 +1618,12 @@ static void exception_return(cpu_t *c, uint32_t exc_ret, uint32_t pc)
     c->excl_valid = false;
     c->event = true;
     load_sp(c);
+    prot_update(c);
     c->cyc += 12;
     c->check_exc = true;
     if (unlikely(c->hist))
         history_note(c, HISTORY_RETURN(n), 0);
-    if (c->v8 && to_thread == ((frame[7] & 0x1ff) != 0)) {
+    if (wrong_mode) {
         ufsr_set(c, UFSR_INVPC);
         take_fault(c, EXC_USAGEFAULT, c->r[15], "exception frame for the wrong mode");
     }
@@ -1095,11 +1678,15 @@ static void take_fault(cpu_t *c, unsigned exc, uint32_t pc, const char *why)
 // was it.
 static void take_flagged_fault(cpu_t *c, uint32_t pc, uint32_t it)
 {
-    unsigned exc = c->fault_exc ? c->fault_exc : EXC_BUSFAULT;
+    unsigned exc = c->fault_exc ? c->fault_exc & 0x7fu : EXC_BUSFAULT;
+    bool stkof = c->fault_exc & FAULT_STKOF;
     c->r[15] = pc;
     c->itstate = it;
     take_fault(c, exc, pc,
-               exc == EXC_USAGEFAULT ? "unaligned access" : exc == EXC_SECUREFAULT ? "security violation" : "bus fault");
+               exc == EXC_USAGEFAULT    ? (stkof ? "stack limit crossed" : "unaligned access")
+               : exc == EXC_SECUREFAULT ? "security violation"
+               : exc == EXC_MEMMANAGE   ? "access the MPU forbids"
+                                        : "bus fault");
 }
 
 static void undefined(cpu_t *c, uint32_t pc, uint32_t op)
@@ -1197,6 +1784,8 @@ static void branch_nonsecure(cpu_t *c, uint32_t pc, uint16_t op, uint32_t target
     }
     if (link) {
         uint32_t sp = c->r[13] - 8;
+        if (!sp_ok(c, sp))
+            return;
         st32(c, sp, (pc + 2) | 1);
         st32(c, sp + 4, c->ipsr | (c->control & CONTROL_SFPA ? 1u << 20 : 0));
         if (c->fault)
@@ -1211,6 +1800,42 @@ static void branch_nonsecure(cpu_t *c, uint32_t pc, uint16_t op, uint32_t target
     c->r[15] = target;
 }
 
+// Whether the MPU lets the running code execute the halfword at a, part of the instruction at pc:
+// if so [*lo, *hi] is narrowed to addresses around a with the same answer, and if not the
+// MemManage fault is taken.
+static bool mpu_fetch_ok(cpu_t *c, uint32_t a, uint32_t pc, uint32_t *lo, uint32_t *hi)
+{
+    bool secure = !c->ns, priv = privileged(c, secure), xn, region_valid;
+    unsigned ap, region;
+    bool ok = mpu_check(c, a, priv, secure, &ap, &xn, &region, &region_valid) && (priv || (ap & 1)) && !xn;
+    if (!ok) {
+        *(secure ? &c->cfsr : &c->cfsr_ns) |= MMFSR_IACCVIOL;
+        take_fault(c, EXC_MEMMANAGE, pc, "instruction fetch the MPU forbids");
+        return false;
+    }
+    // The default map's execute-never ranges are whole eighths of the address space.
+    uint32_t l = a & 0xe0000000u, h = a | 0x1fffffffu;
+    const mpu_t *u = &c->mpu[secure ? 0 : 1];
+    for (unsigned i = 0; i < 8; i++) {
+        uint32_t rlo = u->rbar[i] & ~0x1fu, rhi = u->rlar[i] | 0x1fu;
+        if (!(u->rlar[i] & 1))
+            continue;
+        if (a < rlo)
+            h = rlo - 1 < h ? rlo - 1 : h;
+        else if (a > rhi)
+            l = rhi + 1 > l ? rhi + 1 : l;
+        else {
+            l = rlo > l ? rlo : l;
+            h = rhi < h ? rhi : h;
+        }
+    }
+    if (l > *lo)
+        *lo = l;
+    if (h < *hi)
+        *hi = h;
+    return true;
+}
+
 // Checks a fetch outside the window checked last, entering Secure state at a secure gateway (SG
 // in Non-secure-callable memory) and returning whether that or a fault dealt with the instruction.
 static __attribute__((noinline)) bool fetch_check(cpu_t *c, uint32_t pc)
@@ -1220,6 +1845,8 @@ static __attribute__((noinline)) bool fetch_check(cpu_t *c, uint32_t pc)
     if (c->v8)
         a = security_check(c, pc, true, !c->ns, &lo, &hi);
     if (a.ns == c->ns) {
+        if (unlikely(c->prot & PROT_MPU) && !mpu_fetch_ok(c, pc, pc, &lo, &hi))
+            return true;
         c->fw_lo = lo;
         c->fw_size = hi - lo;
         return false;
@@ -1247,9 +1874,9 @@ static __attribute__((noinline)) bool fetch_check(cpu_t *c, uint32_t pc)
 // The second halfword of a 32-bit instruction must have the same attribution as the first.
 static __attribute__((noinline)) bool fetch_check_hw2(cpu_t *c, uint32_t pc)
 {
-    uint32_t lo, hi;
-    if (security_check(c, pc + 2, true, !c->ns, &lo, &hi).ns == c->ns)
-        return false;
+    uint32_t lo = 0, hi = 0xffffffffu;
+    if (!c->v8 || security_check(c, pc + 2, true, !c->ns, &lo, &hi).ns == c->ns)
+        return unlikely(c->prot & PROT_MPU) && !mpu_fetch_ok(c, pc + 2, pc, &lo, &hi);
     c->sfsr |= c->ns ? SFSR_INVEP : SFSR_INVTRAN;
     take_fault(c, EXC_SECUREFAULT, pc, "instruction straddles a security boundary");
     return true;
@@ -1258,6 +1885,8 @@ static __attribute__((noinline)) bool fetch_check_hw2(cpu_t *c, uint32_t pc)
 static void check_exceptions(cpu_t *c)
 {
     // A halted core takes no exception until the debugger lets it run, and looks again then.
+    if (unlikely(c->prot_stale))
+        prot_update(c);
     if (c->state == CPU_HALT)
         return;
     c->check_exc = false;
@@ -1266,14 +1895,7 @@ static void check_exceptions(cpu_t *c)
     unsigned n = best_pending(c, &bp, &secure);
     if (!n || bp >= exec_priority(c, true))
         return;
-    if (n == EXC_NMI)
-        c->pend_nmi = false;
-    else if (n == EXC_PENDSV)
-        *(secure ? &c->pend_pendsv : &c->pend_pendsv_ns) = false;
-    else if (n == EXC_SYSTICK)
-        *(secure ? &c->pend_systick : &c->pend_systick_ns) = false;
-    else
-        c->nvic_pend[(n - 16) >> 5] &= ~(1u << ((n - 16) & 31));
+    clear_pending(c, n, secure);
     if (c->state == CPU_WFI || c->state == CPU_WFE)
         c->state = CPU_RUN;
     exception_entry(c, n, secure, c->r[15]);
@@ -1325,8 +1947,9 @@ void cpu_reset(cpu_t *c)
     c->id = id;
     c->v8 = v8;
     c->t = t;
-    c->rpage = m->rpage;
-    c->wpage = m->wpage;
+    chip_pages(c);
+    c->sp_floor = c->sp_stop;
+    c->mpu_gen++;
     c->pri_mask = v8 ? 0xf0 : 0xc0;
     c->ccr = c->ccr_ns = v8 ? 0x201 : 0x204;
     c->syst[0].ev.ctx = c->syst[1].ev.ctx = c;
@@ -1450,35 +2073,6 @@ static void systick_write(cpu_t *c, int bank, uint32_t off, uint32_t v)
 // Secure state reaches the Non-secure registers through the alias at 0xe002e000, which reads as
 // zero to Non-secure state, and registers banked by field show Non-secure state the fields it may use.
 
-static bool mpu_check(const cpu_t *c, uint32_t a, bool priv, bool secure, unsigned *ap, unsigned *region,
-                      bool *region_valid)
-{
-    const mpu_t *u = &c->mpu[secure ? 0 : 1];
-    *ap = 1;
-    *region = 0;
-    *region_valid = false;
-    if ((a >> 20) == 0xe00 || !(u->ctrl & 1) || (!(u->ctrl & 2) && exec_priority(c, true) < 0))
-        return true;
-    bool hit = (u->ctrl & 4) && priv, matched = false;
-    for (unsigned i = 0; i < 8; i++) {
-        uint32_t rbar = u->rbar[i], rlar = u->rlar[i];
-        if (!(rlar & 1) || a < (rbar & ~0x1fu) || a > (rlar | 0x1fu))
-            continue;
-        if (matched) {
-            *region_valid = false;
-            *region = 0;
-            hit = false;
-        } else {
-            matched = true;
-            *ap = (rbar >> 1) & 3;
-            *region = i;
-            *region_valid = true;
-            hit = true;
-        }
-    }
-    return hit;
-}
-
 // TTResp(): TT, TTT, TTA and TTAT.
 static uint32_t tt_resp(cpu_t *c, uint32_t a, bool alt, bool force_unpriv)
 {
@@ -1499,9 +2093,9 @@ static uint32_t tt_resp(cpu_t *c, uint32_t a, bool alt, bool force_unpriv)
         bool mpu_secure = alt != secure;
         bool priv = !force_unpriv && privileged(c, mpu_secure);
         unsigned ap, region;
-        bool region_valid;
+        bool xn, region_valid;
         bool read = false, write = false;
-        if (mpu_check(c, a, priv, mpu_secure, &ap, &region, &region_valid)) {
+        if (mpu_check(c, a, priv, mpu_secure, &ap, &xn, &region, &region_valid)) {
             read = priv || (ap & 1);
             write = !(ap & 2) && (priv || (ap & 1));
         }
@@ -1600,6 +2194,19 @@ static uint32_t scs_read(cpu_t *c, uint32_t off, bool ns)
             v |= 1u << 10;
         if (exc_active_for(c, EXC_SYSTICK, s))
             v |= 1u << 11;
+        uint32_t pend = ns ? c->pend_sys_ns : c->pend_sys;
+        if (pend & (1u << EXC_USAGEFAULT))
+            v |= 1u << 12;
+        if (pend & (1u << EXC_MEMMANAGE))
+            v |= 1u << 13;
+        if ((c->pend_sys & (1u << EXC_BUSFAULT)) && (s || bfh))
+            v |= 1u << 14;
+        if (pend & (1u << EXC_SVC))
+            v |= 1u << 15;
+        if (s && (c->pend_sys & (1u << EXC_SECUREFAULT)))
+            v |= 1u << 20;
+        if ((pend & (1u << EXC_HARDFAULT)) && c->v8)
+            v |= 1u << 21;
         return v;
     }
     case 0xed28: return ns ? (c->cfsr_ns & 0xffff00ffu) | (bfh ? c->cfsr & 0xff00u : 0) : c->cfsr;
@@ -1700,6 +2307,7 @@ static void scs_write(cpu_t *c, uint32_t off, uint32_t v, bool ns)
                 chip_request(m, REQ_RESET, "SYSRESETREQ");
         }
         c->check_exc = true;
+        prot_changed(c);
         break;
     case 0xed10:
         if (ns) {
@@ -1711,7 +2319,9 @@ static void scs_write(cpu_t *c, uint32_t off, uint32_t v, bool ns)
         break;
     case 0xed14: {
         uint32_t *ccr = ns ? &c->ccr_ns : &c->ccr;
-        *ccr = (*ccr & ~0x31au) | (v & 0x31au);
+        uint32_t mask = c->v8 ? 0x31au | CCR_STKOFHFNMIGN : 0x31au;
+        *ccr = (*ccr & ~mask) | (v & mask);
+        prot_changed(c);
         break;
     }
     case 0xed18: {
@@ -1738,7 +2348,7 @@ static void scs_write(cpu_t *c, uint32_t off, uint32_t v, bool ns)
         c->check_exc = true;
         break;
     }
-    case 0xed24:
+    case 0xed24: {
         if (ns) {
             c->shcsr_ns = v & 0x50000u;
             if (bfh)
@@ -1746,7 +2356,19 @@ static void scs_write(cpu_t *c, uint32_t off, uint32_t v, bool ns)
         } else {
             c->shcsr = v & 0x000f0000u;
         }
+        // The pended bits, which let a handler drop a fault or SVCall left waiting.
+        uint32_t *pend = ns ? &c->pend_sys_ns : &c->pend_sys;
+        uint32_t banked = 1u << EXC_USAGEFAULT | 1u << EXC_MEMMANAGE | 1u << EXC_SVC | (c->v8 ? 1u << EXC_HARDFAULT : 0);
+        *pend = (*pend & ~banked) | (v & (1u << 12) ? 1u << EXC_USAGEFAULT : 0) |
+                (v & (1u << 13) ? 1u << EXC_MEMMANAGE : 0) | (v & (1u << 15) ? 1u << EXC_SVC : 0) |
+                (c->v8 && (v & (1u << 21)) ? 1u << EXC_HARDFAULT : 0);
+        if (!ns || bfh)
+            c->pend_sys = (c->pend_sys & ~(1u << EXC_BUSFAULT)) | (v & (1u << 14) ? 1u << EXC_BUSFAULT : 0);
+        if (!ns)
+            c->pend_sys = (c->pend_sys & ~(1u << EXC_SECUREFAULT)) | (v & (1u << 20) ? 1u << EXC_SECUREFAULT : 0);
+        c->check_exc = true;
         break;
+    }
     case 0xed28:
         if (ns) {
             c->cfsr_ns &= ~(v & 0xffff00ffu);
@@ -1768,6 +2390,10 @@ static void scs_write(cpu_t *c, uint32_t off, uint32_t v, bool ns)
         break;
     case 0xed94:
         c->mpu[ns].ctrl = v & 7;
+        c->mpu_gen++;
+        if ((v & MPU_ENABLE) && c->v8)
+            prot_start(c, ns ? "enabled the Non-secure MPU" : "enabled the MPU");
+        prot_changed(c);
         break;
     case 0xed98:
         // Only the bits that number the eight regions exist, as the A4 boot ROM checks.
@@ -1813,6 +2439,8 @@ static void scs_write(cpu_t *c, uint32_t off, uint32_t v, bool ns)
     default:
         if (off >= 0xed9c && off < 0xedc0) {
             mpu_region_reg(c, &c->mpu[ns], off, v, true);
+            c->mpu_gen++;
+            prot_changed(c);
             break;
         }
         if (off >= 0xe100 && off < 0xe108) {
@@ -1872,6 +2500,9 @@ static uint32_t read_special(cpu_t *c, unsigned sysm)
     bool secure = !c->ns;
     if (sysm >= 0x80 && (!secure || !c->v8))
         return 0;
+    // Unprivileged code reads only the flags and CONTROL; the rest, IPSR among them, read as zero.
+    if (unlikely(c->prot & PROT_UNPRIV) && sysm != 20 && sysm != 0x94)
+        return sysm < 4 ? c->apsr & 0xf80f0000u : 0;
     switch (sysm) {
     case 0: return c->apsr & 0xf80f0000u;
     case 1:
@@ -1902,11 +2533,34 @@ static uint32_t read_special(cpu_t *c, unsigned sysm)
     }
 }
 
+// Moves the Non-secure stack pointer for the mode the core is in, which Secure code may do with MSR
+// SP_NS: the one MSR that the stack's limit applies to.
+static void write_sp_ns(cpu_t *c, uint32_t v)
+{
+    bool process = c->ipsr == 0 && (c->control_ns & 2);
+    if (unlikely(c->prot_used) && v < sp_limit(c, false, process)) {
+        if (!c->fault) {
+            c->fault = true;
+            c->check_exc = true;
+            c->fault_exc = EXC_USAGEFAULT | FAULT_STKOF;
+            c->cfsr |= UFSR_STKOF;
+        }
+        return;
+    }
+    sp_set(c, false, process, v);
+}
+
 static void write_special(cpu_t *c, unsigned sysm, uint32_t v, unsigned mask)
 {
     bool secure = !c->ns;
     if (sysm >= 0x80 && (!secure || !c->v8))
         return;
+    // Unprivileged code writes only the flags, and in Secure state CONTROL.SFPA.
+    if (unlikely(c->prot & PROT_UNPRIV) && sysm >= 4) {
+        if (sysm == 20 && secure && c->v8)
+            c->control = (c->control & ~CONTROL_SFPA) | (v & CONTROL_SFPA);
+        return;
+    }
     switch (sysm) {
     case 0:
     case 1:
@@ -1917,10 +2571,21 @@ static void write_special(cpu_t *c, unsigned sysm, uint32_t v, unsigned mask)
         if (mask & 1)
             c->apsr = (c->apsr & 0xf8000000u) | (v & 0x000f0000u);
         break;
-    case 8: sp_set(c, secure, false, v & ~3u); break;
-    case 9: sp_set(c, secure, true, v & ~3u); break;
-    case 10: *(secure ? &c->msplim : &c->msplim_ns) = v & ~7u; break;
-    case 11: *(secure ? &c->psplim : &c->psplim_ns) = v & ~7u; break;
+    // MSR to MSP or PSP is not held to the stack's limit.
+    case 8:
+    case 9:
+        sp_set(c, secure, sysm == 9, v & ~3u);
+        c->sp_was = c->r[13];
+        if (sp_under(c))
+            c->check_exc = true;
+        break;
+    case 10:
+    case 11:
+        *(secure ? (sysm == 10 ? &c->msplim : &c->psplim) : (sysm == 10 ? &c->msplim_ns : &c->psplim_ns)) = v & ~7u;
+        if ((v & ~7u) && c->v8)
+            prot_start(c, NULL);
+        prot_update(c);
+        break;
     case 16:
     case 0x90:
         *(secure && sysm == 16 ? &c->primask : &c->primask_ns) = v & 1;
@@ -1944,6 +2609,7 @@ static void write_special(cpu_t *c, unsigned sysm, uint32_t v, unsigned mask)
         if (exec_priority(c, true) > -1 || !(v & 1))
             *(secure && sysm == 19 ? &c->faultmask : &c->faultmask_ns) = v & 1;
         c->check_exc = true;
+        prot_update(c);
         break;
     case 20:
         if (c->ipsr == 0) {
@@ -1957,16 +2623,27 @@ static void write_special(cpu_t *c, unsigned sysm, uint32_t v, unsigned mask)
             c->control = (c->control & ~4u) | (v & 4);
         if (secure && c->v8)
             c->control = (c->control & ~CONTROL_SFPA) | (v & CONTROL_SFPA);
+        if (v & 1)
+            prot_start(c, "dropped privilege");
+        // The code after this may be of another privilege or on another stack.
+        c->check_exc = true;
+        prot_update(c);
         break;
     case 0x88: sp_set(c, false, false, v & ~3u); break;
     case 0x89: sp_set(c, false, true, v & ~3u); break;
-    case 0x8a: c->msplim_ns = v & ~7u; break;
-    case 0x8b: c->psplim_ns = v & ~7u; break;
+    case 0x8a:
+    case 0x8b:
+        *(sysm == 0x8a ? &c->msplim_ns : &c->psplim_ns) = v & ~7u;
+        if (v & ~7u)
+            prot_start(c, NULL);
+        break;
     case 0x94:
         c->control_ns = (c->control_ns & ~3u) | (v & 3);
         c->control = (c->control & ~4u) | (v & 4);
+        if (v & 1)
+            prot_start(c, "dropped Non-secure privilege");
         break;
-    case 0x98: sp_set(c, false, c->ipsr == 0 && (c->control_ns & 2), v & ~3u); break;
+    case 0x98: write_sp_ns(c, v & ~3u); break;
     default:
         break;
     }
@@ -2170,6 +2847,8 @@ static void exec16(cpu_t *c, uint32_t pc, uint16_t op)
             uint32_t n = (uint32_t)__builtin_popcount(list);
             uint32_t a = r[13] - 4 * n;
             uint32_t sp = a;
+            if (!sp_ok(c, sp))
+                break;
             for (int i = 0; i < 15; i++)
                 if (list & (1u << i)) {
                     st32(c, a, r[i]);
@@ -2181,11 +2860,16 @@ static void exec16(cpu_t *c, uint32_t pc, uint16_t op)
         }
         case 0x6:
             if ((op & 0xffec) == 0xb660) {
+                // CPS does nothing for unprivileged code.
+                if (unlikely(c->prot & PROT_UNPRIV))
+                    break;
                 bool disable = op & 0x10;
                 if (op & 2)
                     *(c->ns ? &c->primask_ns : &c->primask) = disable;
-                if (op & 1)
+                if (op & 1) {
                     *(c->ns ? &c->faultmask_ns : &c->faultmask) = disable;
+                    prot_update(c);
+                }
                 c->check_exc = true;
             } else {
                 undefined(c, pc, op);
@@ -2353,6 +3037,7 @@ static inline __attribute__((always_inline)) void step(cpu_t *c)
         return;
     c->cyc++;
     c->cur_pc = pc;
+    c->sp_was = c->r[13];
 
     uint32_t it = c->itstate;
     if (unlikely(it)) {
@@ -2374,12 +3059,12 @@ static inline __attribute__((always_inline)) void step(cpu_t *c)
         c->r[15] = pc + 2;
         exec16(c, pc, op);
     }
+    if (unlikely(c->r[13] < c->sp_floor) && !c->fault)
+        sp_below(c);
     if (unlikely(c->fault)) {
         take_flagged_fault(c, pc, it);
         return;
     }
-    if (unlikely(c->r[13] < c->sp_floor))
-        debug_stack_low(c, false);
     if (it && c->itstate == it)
         it_advance(c);
 }
@@ -2454,7 +3139,7 @@ void cpu_run(cpu_t *c, uint64_t until)
             c->state = CPU_HALT;
             return;
         }
-        if (likely(use_blocks && !c->itstate && !c->ns)) {
+        if (likely(use_blocks && !c->itstate && !c->ns) && likely(runs_unchecked(c, c->r[15]) && !sp_under(c))) {
             block_t *b = block_find(m, c->r[15]);
             if (likely(b)) {
                 if (use_jit && !careful && !c->check_exc) {
@@ -2567,6 +3252,9 @@ void cpu_debug_write(cpu_t *c, int reg, uint32_t v)
     default: break;
     }
     load_sp(c);
+    if (reg == CPU_DREG_CONTROL && (v & 1))
+        prot_start(c, NULL);
+    prot_update(c);
     // A changed mask or priority can let a pending exception in.
     cpu_poke(c);
 }

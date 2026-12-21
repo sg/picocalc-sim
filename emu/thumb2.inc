@@ -282,6 +282,8 @@ static void ldm_stm(cpu_t *c, uint32_t pc, uint16_t hw1, uint16_t hw2)
             branch_interworking(c, vals[15], pc);
         }
     } else {
+        if (rn == 13 && wb && !sp_ok(c, end))
+            return;
         for (int i = 0; i < 15; i++)
             if (list & (1u << i)) {
                 st32(c, a, r[i]);
@@ -413,6 +415,8 @@ static void ldst_dual_excl(cpu_t *c, uint32_t pc, uint16_t hw1, uint16_t hw2)
         r[rt] = v1;
         r[rt2] = v2;
     } else {
+        if (rn == 13 && w && !sp_ok(c, offaddr))
+            return;
         st32(c, a, r[rt]);
         st32(c, a + 4, r[rt2]);
     }
@@ -750,6 +754,9 @@ static void ldst_single(cpu_t *c, uint32_t pc, uint16_t hw1, uint16_t hw2)
         undefined(c, pc, ((uint32_t)hw1 << 16) | hw2);
         return;
     }
+    // LDRT and STRT make their access as unprivileged code would.
+    if (rn != 15 && (hw2 & 0xf00) == 0xe00 && !(hw1 & 0x80) && !access_ok(c, a, !load, false))
+        return;
     if (load) {
         if (rt == 15 && size != 2) {
             return;
@@ -776,6 +783,8 @@ static void ldst_single(cpu_t *c, uint32_t pc, uint16_t hw1, uint16_t hw2)
             undefined(c, pc, ((uint32_t)hw1 << 16) | hw2);
             return;
         }
+        if (rn == 13 && wb && !sp_ok(c, wb_addr))
+            return;
         if (size == 0)
             st8(c, a, r[rt]);
         else if (size == 1)
@@ -798,6 +807,13 @@ static void coprocessor(cpu_t *c, uint32_t pc, uint16_t hw1, uint16_t hw2)
     if (c->ns && (!(c->nsacr & (1u << cpn)) || !((c->cpacr_ns >> (2 * cpn)) & 1))) {
         ufsr_set(c, UFSR_NOCP);
         take_fault(c, EXC_USAGEFAULT, pc, "coprocessor not enabled for Non-secure state");
+        return;
+    }
+    // CPACR must grant a coprocessor in full for unprivileged code to use it.
+    if (unlikely(c->prot & PROT_UNPRIV) && (cpn < 8 || cpn == 10) &&
+        (((c->ns ? c->cpacr_ns : c->cpacr) >> (2 * cpn)) & 3) != 3) {
+        ufsr_set(c, UFSR_NOCP);
+        take_fault(c, EXC_USAGEFAULT, pc, "coprocessor not enabled for unprivileged code");
         return;
     }
     if (!two && (cp == 10 || cp == 11)) {

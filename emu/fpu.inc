@@ -470,6 +470,8 @@ static void fp_load_store(cpu_t *c, uint32_t pc, uint16_t hw1, uint16_t hw2)
     unsigned words = imm8;
     uint32_t base = r[rn];
     uint32_t a = p ? base - 4 * words : base;
+    if (rn == 13 && w && !l && !sp_ok(c, a))
+        return;
     for (unsigned i = 0; i < words; i++) {
         unsigned s = (dreg + i) & 31;
         if (l)

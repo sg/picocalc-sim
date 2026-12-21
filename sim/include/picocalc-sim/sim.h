@@ -45,6 +45,8 @@ typedef struct picocalc_sim_options {
     const char *script_path;
     const char *screenshot_dir;
     bool fast;
+    // Enforce stack limits, privilege and the MPU, which costs time in firmware that uses them.
+    bool protection;
     bool unthrottled;
     bool console;
     bool headless;

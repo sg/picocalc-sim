@@ -62,7 +62,7 @@ typedef struct {
     emu_event_t ev;
 } systick_t;
 
-// One security state's MPU, which only TT consults: accesses are not checked against it.
+// One security state's MPU.
 typedef struct {
     uint32_t ctrl, rnr, rbar[8], rlar[8], mair[2];
 } mpu_t;
@@ -96,10 +96,20 @@ struct cpu {
     uint64_t insns;
     // Loads and stores go through these: the chip's pages in Secure state, and none in
     // Non-secure state, so that every access there takes the path that checks its attribution.
+    // With an MPU on they hold only the pages it lets the running code use whole. rpage is the
+    // first of four tables laid out as the chip's are, which the PAGES_ offsets reach.
     uint8_t **rpage, **wpage;
     // Instruction fetches from fw_lo up to fw_lo + fw_size need no attribution check, nor do
     // Non-secure loads and stores in the same way from dw_lo.
     uint32_t fw_lo, fw_size, dw_lo, dw_size;
+    // PROT_ bits for what bus_read, bus_write and the instructions that need privilege must check.
+    uint8_t prot;
+    // Whether the firmware has ever set a stack limit, dropped privilege or enabled an MPU on this
+    // core, and whether something those depend on has changed since they were last worked out.
+    bool prot_used, prot_stale;
+    // The limit of the stack in use, or 0 with none, and what sp was before the instruction
+    // running, which it goes back to when the instruction would take it below that limit.
+    uint32_t sp_lim, sp_was;
 
     uint32_t msp_ns, psp_ns, msplim_ns, psplim_ns;
     uint32_t control_ns, primask_ns, basepri_ns, faultmask_ns;
@@ -108,6 +118,9 @@ struct cpu {
     uint8_t nvic_pri[64];
     uint8_t shpr[16], shpr_ns[16];
     bool pend_pendsv, pend_systick, pend_pendsv_ns, pend_systick_ns, pend_nmi;
+    // Pending faults and SVCalls by number, which only a fault in the stacking for another
+    // exception leaves waiting; pend_sys_ns has the Non-secure instances of the banked ones.
+    uint32_t pend_sys, pend_sys_ns;
     // Active exceptions by number, with banked exceptions' Secure instances; active_ns holds
     // their Non-secure instances.
     uint32_t active[3], active_ns;
@@ -140,9 +153,13 @@ struct cpu {
 
     // A reset of the core clears what is above this, and keeps what follows.
     chip_t *m;
-    // An instruction or an exception's frame that takes sp below this calls debug_stack_low: 0
-    // with no stack stop on this core.
-    uint32_t sp_floor;
+    // An instruction or an exception's frame that would take sp below this gets a closer look:
+    // the higher of sp_lim and sp_stop, the floor a stack stop on this core set, each 0 if unset.
+    uint32_t sp_floor, sp_stop;
+    // The page tables an enabled Secure MPU leaves privileged and unprivileged code, made when
+    // first needed, and a count of the changes to the MPU that they are checked against.
+    struct cpu_view *view[2];
+    uint32_t mpu_gen;
     // Where the core writes a record each time it starts on a stretch of code, and how many it
     // has written, for emu/history.h: NULL while no history is kept.
     uint32_t *hist;
@@ -171,6 +188,22 @@ static inline bool cpu_privileged(const cpu_t *c)
 {
     return c->ipsr != 0 || !((c->ns ? c->control_ns : c->control) & 1);
 }
+// From a core's rpage, in pages: its tables for stores, for loads that cost no XIP cache lookup
+// and for the pages whose code it may run without a check of each fetch.
+#define PAGES_W 0x10000
+#define PAGES_PLAIN 0x20000
+#define PAGES_X 0x30000
+// The core's privilege is unprivileged, or the MPU of its security state applies to it.
+#define PROT_UNPRIV 1
+#define PROT_MPU 2
+// Whether the MPU and the core's privilege allow a load from a or a store to it; if not, the
+// MemManage fault or BusFault is flagged. Only for a core with prot set.
+bool cpu_access_ok(cpu_t *c, uint32_t a, bool write);
+// Tells the cores that the chip's page tables have changed, or only xpage for the flash windows.
+void cpu_pages_changed(chip_t *m);
+void cpu_flash_changed(chip_t *m);
+// Sets the floor of a stack stop on the core: 0 for none.
+void cpu_stack_stop(cpu_t *c, uint32_t floor);
 void cpu_undefined(cpu_t *c, uint32_t pc, uint32_t op);
 const char *cpu_state_name(const cpu_t *c);
 void cpu_dump(const cpu_t *c);

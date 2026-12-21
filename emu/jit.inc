@@ -35,7 +35,11 @@ void *jit_alloc_exec(size_t size, const void *hint);
 #define JIT_LOOKUP 32768
 #define JIT_PSK 256
 
-enum { JX_DONE, JX_CAREFUL, JX_LINK, JX_LOOKUP, JX_STALE, JX_CAREFUL0 };
+enum { JX_DONE, JX_CAREFUL, JX_LINK, JX_LOOKUP, JX_STALE, JX_CAREFUL0, JX_LINK_FAR };
+// The code of a block from SRAM starts with this many bytes that check whether the core may run
+// it, which a jump from the same 64 KB page goes in after: the core is already running that page.
+// A block of ROM or flash finds that out as it checks that it is current.
+#define JIT_ENTRY 14
 
 // Everything native code reaches through r14.
 typedef struct {
@@ -64,10 +68,19 @@ static struct {
     uint32_t epoch;
     uint32_t ps;
     int (*enter)(cpu_t *c, jit_ctx_t *x, void *code);
-    uint8_t *exit_done, *exit_careful, *exit_link, *exit_lookup, *exit_stale, *exit_careful0, *exit_notime, *lookup;
+    uint8_t *exit_done, *exit_careful, *exit_link, *exit_lookup, *exit_stale, *exit_careful0, *exit_link_far;
+    uint8_t *exit_notime, *lookup;
 } J = {.on = -1};
 
 static jit_ctx_t jx;
+
+// Where a jump from the same page enters a translation: past the check that only one from SRAM
+// starts with.
+static inline uint8_t *jit_past(void *code)
+{
+    const jit_hdr_t *h = (const jit_hdr_t *)((uint8_t *)code - sizeof(jit_hdr_t));
+    return (uint8_t *)code + (h->fixed ? 0 : JIT_ENTRY);
+}
 
 // ---------------------------------------------------------------------------------------------
 // x86-64 encoding
@@ -447,7 +460,16 @@ static inline xm_t RG(unsigned n)
 #define PSK(k) xm(R14, XO(psk) + 8 * (int32_t)(k))
 
 // rbx: the core; r12: the time, less the fixed cycles of the instructions passed since it was last
-// brought up to date; r13: the limit; r14: jx; r15: the chip.
+// brought up to date; r13: the limit; r14: jx; r15: the chip; rbp: the core's page tables, which
+// are the chip's unless an MPU applies to the core.
+#define PG(table) (8 * (int32_t)(table))
+
+// A call of something that may change which page tables the core goes by.
+static void call_c(const void *t)
+{
+    call_a(t);
+    mov_rm(1, RBP, xm(RBX, CO(rpage)));
+}
 
 // ---------------------------------------------------------------------------------------------
 // Fixed code: the way in and out, and the lookup of a block from its address
@@ -478,6 +500,7 @@ static void jit_emit_fixed(void)
 #define JIT_CODE_ARG RDX
 #endif
     mov_rm(1, R15, xm(RBX, CO(m)));
+    mov_rm(1, RBP, xm(RBX, CO(rpage)));
     mov_rm(1, R12, xm(RBX, CO(t)));
     mov_rm(1, R13, xm(R14, XO(until)));
     op_r(0, false, 0xff, 4, JIT_CODE_ARG, false);
@@ -502,10 +525,10 @@ static void jit_emit_fixed(void)
     pop_r(RBX);
     e8(0xc3);
 
-    static const int codes[] = {JX_DONE, JX_CAREFUL, JX_LINK, JX_LOOKUP, JX_STALE, JX_CAREFUL0};
-    uint8_t **exits[] = {&J.exit_done,   &J.exit_careful, &J.exit_link,
-                         &J.exit_lookup, &J.exit_stale,   &J.exit_careful0};
-    for (int i = 0; i < 6; i++) {
+    static const int codes[] = {JX_DONE, JX_CAREFUL, JX_LINK, JX_LOOKUP, JX_STALE, JX_CAREFUL0, JX_LINK_FAR};
+    uint8_t **exits[] = {&J.exit_done,  &J.exit_careful,  &J.exit_link,    &J.exit_lookup,
+                         &J.exit_stale, &J.exit_careful0, &J.exit_link_far};
+    for (int i = 0; i < 7; i++) {
         *exits[i] = J.p;
         mov_ri(RAX, (uint32_t)codes[i]);
         jmp_a(epi_time);
@@ -608,8 +631,10 @@ static bool jit_look(cpu_t *c, uint32_t pc, uint32_t it)
             sleep_check(c);
     }
     // An exception just taken leaves check_exc set, which block_run answers after one instruction.
-    // Non-secure code is stepped, and a flush must wait until no native code is running.
-    if (c->state != CPU_RUN || c->itstate || c->check_exc || c->ns || m->code_flush)
+    // Non-secure code is stepped, as is code that an MPU now rules out and a core with sp below
+    // its limit, and a flush must wait until no native code is running.
+    if (c->state != CPU_RUN || c->itstate || c->check_exc || c->ns || m->code_flush ||
+        !runs_unchecked(c, c->r[15]) || sp_under(c))
         return false;
     if (m->sys_ps != J.ps)
         jit_set_ps(m->sys_ps);
@@ -655,10 +680,11 @@ static struct {
         uint8_t size, reg;
         bool load, sign, keep_on_fault;
     } mm[BLK_MAX];
-    int l_fall, l_stale;
+    int l_fall, l_stale, l_noexec;
     bool fall_bound;
     uint8_t it[BLK_MAX]; // the IT state each instruction an IT instruction covers starts with
     bool nf;             // emitting a 16-bit instruction under IT, which sets no flags
+    bool sp_low;         // emitting a store that moves sp down to its address, which the floor may stop
     int l_skip[BLK_MAX]; // where an instruction under IT goes when its condition fails
     int l_post[BLK_MAX]; // just after an instruction, before a careful translation's time check
     // Where a load or store whose page is not plain memory goes, and where a load's value, in
@@ -846,7 +872,7 @@ static void emit_generic_body(int k, const dop_t *d, int st, bool cold)
     emit_store_time(k);
     mov_rr(1, ARG0, RBX);
     op_m(1, false, 0x8d, ARG1, (xm_t){XM_RIP, -1, 1, lab(&K.l_dop[k]), false}, 0, false);
-    call_a(K.it[k] ? (const void *)jit_it_op : (const void *)d->fn);
+    call_c(K.it[k] ? (const void *)jit_it_op : (const void *)d->fn);
     cmp16_mi(xm(RBX, CO(check_exc)), 0);
     jcc_l(CC_NE, lab(&K.l_look[k]));
     mov_rm(0, RAX, xm(RBX, CO(cyc)));
@@ -862,12 +888,12 @@ static void emit_generic_body(int k, const dop_t *d, int st, bool cold)
 }
 
 // The address of a load or store in eax, its page in rdx and offset in eax, or off to K.l_other
-// when the page is not plain memory.
+// when the page is not plain memory that the core may use. table is PAGES_W or PAGES_PLAIN.
 static void emit_page(int k, int32_t table, unsigned align_mask, uint32_t span)
 {
     mov_rr(0, RCX, RAX);
     shift_ri(SH_SHR, RCX, 16);
-    mov_rm(1, RDX, xmi(R15, RCX, 8, table));
+    mov_rm(1, RDX, xmi(RBP, RCX, 8, PG(table)));
     test_rr(RDX, RDX);
     jcc_l(CC_E, lab(&K.l_other[k]));
     if (align_mask) {
@@ -896,14 +922,14 @@ static void emit_load_value(int k, int size, bool sign)
 {
     K.ld[k].size = (uint8_t)size;
     K.ld[k].sign = sign;
-    emit_page(k, MO(rpage_plain), size == 4 ? 3 : size == 2 ? 1 : 0, 0);
+    emit_page(k, PAGES_PLAIN, size == 4 ? 3 : size == 2 ? 1 : 0, 0);
     emit_host_load(size, sign, xmi(RDX, RAX, 1, 0));
     bind(lab(&K.l_loaded[k]));
 }
 
 static void emit_store_value(int k, int size, unsigned rt)
 {
-    emit_page(k, MO(wpage), size == 4 ? 3 : size == 2 ? 1 : 0, 0);
+    emit_page(k, PAGES_W, size == 4 ? 3 : size == 2 ? 1 : 0, 0);
     mov_rm(0, RCX, RG(rt));
     xm_t at = xmi(RDX, RAX, 1, 0);
     if (size == 4)
@@ -1062,11 +1088,15 @@ static void emit_inline_look(int k, int st)
 static int emit_system(int k, const dop_t *d)
 {
     if (d->fn == h_exec16 && (d->hw1 & 0xffec) == 0xb660) {
+        // FAULTMASK can turn an MPU off and on and lift a stack limit, which the handler sees to,
+        // and CPS does nothing for unprivileged code.
+        if (d->hw1 & 1)
+            return -1;
+        test_mi8(xm(RBX, CO(prot)), PROT_UNPRIV);
+        jcc_l(CC_NE, lab(&K.l_gen1[k]));
         uint32_t disable = (d->hw1 >> 4) & 1;
         if (d->hw1 & 2)
             mov_mi(xm(RBX, CO(primask)), disable);
-        if (d->hw1 & 1)
-            mov_mi(xm(RBX, CO(faultmask)), disable);
         op_m(0, false, 0xc6, 0, xm(RBX, CO(check_exc)), 1, false);
         e8(1);
         emit_inline_look(k, 1);
@@ -1079,6 +1109,11 @@ static int emit_system(int k, const dop_t *d)
         unsigned rd = (d->hw2 >> 8) & 0xf;
         if (rd == 15)
             return -1;
+        // Unprivileged code reads the masks as zero, which the handler sees to.
+        if (sysm >= 16 && sysm <= 19) {
+            test_mi8(xm(RBX, CO(prot)), PROT_UNPRIV);
+            jcc_l(CC_NE, lab(&K.l_gen1[k]));
+        }
         if (sysm <= 2 && sysm != 1) {
             mov_rm(0, RAX, APSR);
             alu_ri(0, ALU_AND, RAX, (int32_t)0xf80f0000u);
@@ -1094,6 +1129,8 @@ static int emit_system(int k, const dop_t *d)
         return 1;
     }
     if ((op == 0x38 || op == 0x39) && sysm == 16 && (d->hw1 & 0xf) != 15) {
+        test_mi8(xm(RBX, CO(prot)), PROT_UNPRIV);
+        jcc_l(CC_NE, lab(&K.l_gen1[k]));
         mov_rm(0, RAX, RG(d->hw1 & 0xf));
         alu_ri(0, ALU_AND, RAX, 1);
         mov_mr(0, xm(RBX, CO(primask)), RAX);
@@ -1130,6 +1167,9 @@ static int emit_ldst_single(int k, const dop_t *d)
     if (hw1 & 0x80) {
         imm = hw2 & 0xfff;
     } else if (hw2 & 0x800) {
+        // LDRT and STRT are left to the handler, which checks the access as unprivileged code's.
+        if ((hw2 & 0xf00) == 0xe00)
+            return -1;
         index = hw2 & 0x400;
         wb = hw2 & 0x100;
         imm = (hw2 & 0x200) ? (hw2 & 0xffu) : 0u - (hw2 & 0xffu);
@@ -1183,6 +1223,13 @@ static int emit_ldst_single(int k, const dop_t *d)
     return 2;
 }
 
+// The new sp in eax goes to the handler if it is below the floor.
+static void emit_sp_floor(int k)
+{
+    alu_rm(0, ALU_CMP, RAX, xm(RBX, CO(sp_floor)));
+    jcc_l(CC_B, lab(&K.l_gen1[k]));
+}
+
 // LDM and STM, with PUSH.W and POP.W among them.
 static int emit_ldm_stm(int k, const dop_t *d)
 {
@@ -1195,7 +1242,9 @@ static int emit_ldm_stm(int k, const dop_t *d)
     mov_rm(0, RAX, RG(rn));
     if (db)
         alu_ri(0, ALU_SUB, RAX, (int32_t)(4 * n));
-    emit_page(k, load ? MO(rpage_plain) : MO(wpage), 3, 4 * n);
+    if (K.sp_low)
+        emit_sp_floor(k);
+    emit_page(k, load ? PAGES_PLAIN : PAGES_W, 3, 4 * n);
     lea(1, RDX, xmi(RDX, RAX, 1, 0));
     if (pc) {
         mov_rm(0, R9, xm(RDX, 4 * (int32_t)(n - 1)));
@@ -1337,6 +1386,10 @@ static int emit_excl(int k, const dop_t *d)
     }
     int fail = -1, done = -1;
     if (excl) {
+        // The handler does a store-exclusive outside the main SRAM, which fails however it goes.
+        lea(0, RCX, xm(RAX, (int32_t)0xe0000000u));
+        alu_ri(0, ALU_CMP, RCX, 0x82000);
+        jcc_l(CC_AE, lab(&K.l_gen1[k]));
         fail = new_label();
         done = new_label();
         test_mi8(xm(RBX, CO(excl_valid)), 1);
@@ -1712,15 +1765,34 @@ static int emit_inline(int k, const dop_t *d, int *taken_extra)
         return sys;
     dop_fn plain = sp_plain(fn);
     if (plain) {
-        // Native code does the plain form unless a debugger has set a floor for sp, when the
-        // handler runs and looks at how low sp went.
+        // Native code does the plain form unless it would leave sp below the floor that a stack
+        // limit or a debugger has set, when the handler runs and looks closer. A form that moves
+        // sp by an amount not known here goes to the handler whenever there is a floor.
         uint8_t *mark = J.p;
         int fixmark = nfix, gen1 = K.l_gen1[k];
-        alu_mi(0, ALU_CMP, xm(RBX, CO(sp_floor)), 0);
-        jcc_l(CC_NE, lab(&K.l_gen1[k]));
+        int32_t delta;
+        bool known = sp_delta(d, &delta);
+        // A form whose address is the new sp compares the two once it has worked the address out.
+        bool at_addr = known && delta < 0 &&
+                       (fn == h_ldm_stm_sp ||
+                        ((fn == h_str_w8_sp || fn == h_ldr_w8_sp || fn == h_ldrd_strd_sp) && (d->lf & LF_A)));
+        if (!known) {
+            alu_mi(0, ALU_CMP, xm(RBX, CO(sp_floor)), 0);
+            jcc_l(CC_NE, lab(&K.l_gen1[k]));
+        } else if (delta >= 0) {
+            // No limit stops sp moving up, so only a debugger's floor needs the handler.
+            alu_mi(0, ALU_CMP, xm(RBX, CO(sp_stop)), 0);
+            jcc_l(CC_NE, lab(&K.l_gen1[k]));
+        } else if (!at_addr) {
+            mov_rm(0, RAX, RG(13));
+            alu_ri(0, ALU_ADD, RAX, delta);
+            emit_sp_floor(k);
+        }
         dop_t t = *d;
         t.fn = plain;
+        K.sp_low = at_addr;
         int st = emit_inline(k, &t, taken_extra);
+        K.sp_low = false;
         if (st < 0) {
             J.p = mark;
             nfix = fixmark;
@@ -1960,6 +2032,8 @@ static int emit_inline(int k, const dop_t *d, int *taken_extra)
     if (fn == h_ldr_w8 || fn == h_str_w8) {
         bool index = d->lf & LF_A, wb = d->lf & LF_B;
         emit_addr_imm(d->rn, index ? d->imm : 0);
+        if (K.sp_low)
+            emit_sp_floor(k);
         if (fn == h_ldr_w8)
             emit_load_value(k, 4, false);
         else
@@ -1978,7 +2052,9 @@ static int emit_inline(int k, const dop_t *d, int *taken_extra)
         if (d->rd == 15 || d->rm == 15 || (wb && (d->rd == d->rn || d->rm == d->rn)))
             return -1;
         emit_addr_imm(d->rn, index ? d->imm : 0);
-        emit_page(k, load ? MO(rpage_plain) : MO(wpage), 3, 8);
+        if (K.sp_low)
+            emit_sp_floor(k);
+        emit_page(k, load ? PAGES_PLAIN : PAGES_W, 3, 8);
         if (load) {
             mov_rm(0, RCX, xmi(RDX, RAX, 1, 0));
             mov_rm(0, RAX, xmi(RDX, RAX, 1, 4));
@@ -2004,7 +2080,7 @@ static int emit_inline(int k, const dop_t *d, int *taken_extra)
         alu_rm(0, ALU_CMP, RAX, xm(RBX, CO(sp_floor)));
         jcc_l(CC_B, lab(&K.l_gen1[k]));
         mov_rr(0, R8, RAX);
-        emit_page(k, MO(wpage), 3, 4 * n);
+        emit_page(k, PAGES_W, 3, 4 * n);
         mov_mr(0, RG(13), R8);
         int32_t off = 0;
         for (unsigned i = 0; i < 15; i++)
@@ -2020,7 +2096,7 @@ static int emit_inline(int k, const dop_t *d, int *taken_extra)
         bool pc = d->imm & 0x100;
         unsigned n = nl + (pc ? 1 : 0);
         mov_rm(0, RAX, RG(13));
-        emit_page(k, MO(rpage_plain), 3, 4 * n);
+        emit_page(k, PAGES_PLAIN, 3, 4 * n);
         if (pc) {
             mov_rm(0, R9, xmi(RDX, RAX, 1, 4 * (int32_t)nl));
             alu_ri(0, ALU_CMP, R9, (int32_t)0xff000000u);
@@ -2149,14 +2225,21 @@ static void emit_block_entry(void)
 {
     const block_t *b = K.b;
     uint32_t pc0 = b->tag & ~1u;
+    // The page's entry in the core's own table has the generation only if the core may run the
+    // code, which an MPU can forbid: stepping finds that out.
+    xm_t x = xm(RBP, PG(PAGES_X + (pc0 >> 16)));
+    x.d32 = true;
     if (K.fixed) {
         // The first instruction must be at least five bytes, for patching into a jump.
-        xm_t g = xm(R15, pc0 < XIP_BASE ? MO(rom_gen) : MO(code_gen));
-        g.d32 = true;
-        op_m(0, false, 0x81, 7, g, 4, false);
-        e32(b->gen);
+        op_m(0, false, 0x81, 7, x, 4, false);
+        e32(b->gen + 1);
         jcc_l(CC_NE, K.l_stale);
     } else {
+        uint8_t *entry = J.p;
+        alu_mi(1, ALU_CMP, x, 0);
+        jcc_l(CC_E, K.l_noexec);
+        if (J.p - entry != JIT_ENTRY)
+            jit_overflow = true;
         int32_t base = MO(sram) + (int32_t)(pc0 - SRAM_BASE);
         unsigned n = b->bytes, off = 0;
         if (n >= 8) {
@@ -2262,7 +2345,7 @@ static void emit_cold(void)
                 jcc_l(CC_E, lab(&K.l_gen1[k]));
                 mov_rr(0, RCX, RAX);
                 shift_ri(SH_SHR, RCX, 16);
-                mov_rm(1, RDX, xmi(R15, RCX, 8, MO(rpage)));
+                mov_rm(1, RDX, xmi(RBP, RCX, 8, 0));
                 test_rr(RDX, RDX);
                 jcc_l(CC_E, lab(&K.l_gen1[k]));
                 mov_rr(0, RCX, RAX);
@@ -2318,7 +2401,7 @@ static void emit_cold(void)
             mov_rr(1, ARG0, RBX);
             if (K.mm[k].load) {
                 mov_ri(ARG2, size);
-                call_a((const void *)bus_read);
+                call_c((const void *)bus_read);
                 if (K.mm[k].sign)
                     op_r(0, false, size == 1 ? 0x0fbe : 0x0fbf, RAX, RAX, false);
                 int skip = -1;
@@ -2337,7 +2420,7 @@ static void emit_cold(void)
                 else if (size == 1)
                     op_r(0, false, 0x0fb6, ARG2, ARG2, ARG2 >= 4);
                 mov_ri(ARG3, size);
-                call_a((const void *)bus_write);
+                call_c((const void *)bus_write);
             }
             cmp16_mi(xm(RBX, CO(check_exc)), 0);
             jcc_l(CC_NE, lab(&K.l_look[k]));
@@ -2400,7 +2483,7 @@ static void emit_cold(void)
             mov_rr(1, ARG0, RBX);
             mov_ri(ARG1, b->ops[k].pc);
             mov_ri(ARG2, K.it[k]);
-            call_a((const void *)jit_look);
+            call_c((const void *)jit_look);
             op_r(0, false, 0x84, RAX, RAX, false); // test al, al
             jcc_a(CC_E, J.exit_notime);
             mov_rm(1, R12, xm(RBX, CO(t)));
@@ -2437,7 +2520,7 @@ static void emit_cold(void)
         mov_mi(RG(15), K.links[i].target);
         lea_rip_abs(RAX, K.links[i].site);
         mov_mr(1, xm(R14, XO(site)), RAX);
-        jmp_a(J.exit_link);
+        jmp_a((K.links[i].target ^ K.b->tag) >> 16 ? J.exit_link_far : J.exit_link);
         int32_t rel = rel_to(stub, K.links[i].site + 4);
         memcpy(K.links[i].site, &rel, 4);
     }
@@ -2485,6 +2568,7 @@ static void *jit_compile(chip_t *m, block_t *b, bool careful)
     }
     K.l_fall = new_label();
     K.l_stale = new_label();
+    K.l_noexec = new_label();
 
     J.p = (uint8_t *)(((uintptr_t)J.p + sizeof(jit_hdr_t) + 15) & ~(uintptr_t)15);
     jit_hdr_t *h = (jit_hdr_t *)(J.p - sizeof(jit_hdr_t));
@@ -2542,9 +2626,14 @@ static void *jit_compile(chip_t *m, block_t *b, bool careful)
     emit_cold();
     bind(K.l_stale);
     mov_mi(RG(15), pc0);
-    lea_rip_abs(RAX, entry);
+    lea_rip_abs(RAX, jit_past(entry));
     mov_mr(1, xm(R14, XO(site)), RAX);
     jmp_a(J.exit_stale);
+    if (!K.fixed) {
+        bind(K.l_noexec);
+        mov_mi(RG(15), pc0);
+        jmp_a(J.exit_done);
+    }
 
     J.p = (uint8_t *)(((uintptr_t)J.p + 7) & ~(uintptr_t)7);
     for (int k = 0; k < K.n; k++)
@@ -2641,14 +2730,14 @@ static bool jit_run(cpu_t *c, block_t *b, uint64_t until)
             if (!code)
                 return true;
             if (epoch == J.epoch) {
-                int32_t rel = rel_to(code, site + 4);
+                int32_t rel = rel_to(jit_past(code), site + 4);
                 memcpy(site, &rel, 4);
             }
             continue;
         }
         uint8_t *site = jx.site;
         uint32_t epoch = J.epoch, npc = c->r[15];
-        if (c->ns || m->code_flush)
+        if (c->ns || m->code_flush || unlikely(!runs_unchecked(c, npc)))
             return false;
         block_t *nb = block_find(m, npc);
         if (!nb || nb->bp)
@@ -2658,13 +2747,19 @@ static bool jit_run(cpu_t *c, block_t *b, uint64_t until)
             block_run(c, nb, until);
             return false;
         }
+        uint8_t *past = jit_past(code);
+        // A translation that still finds itself out of date would only be entered again.
+        if (why == JX_STALE && site == past) {
+            block_run(c, nb, until);
+            return false;
+        }
         if (epoch == J.epoch) {
-            if (why == JX_LINK) {
-                int32_t rel = rel_to(code, site + 4);
+            if (why == JX_LINK || why == JX_LINK_FAR) {
+                int32_t rel = rel_to(why == JX_LINK ? past : code, site + 4);
                 memcpy(site, &rel, 4);
-            } else if (why == JX_STALE && site != code) {
+            } else if (why == JX_STALE) {
                 site[0] = 0xe9;
-                int32_t rel = rel_to(code, site + 5);
+                int32_t rel = rel_to(past, site + 5);
                 memcpy(site + 1, &rel, 4);
             }
         }

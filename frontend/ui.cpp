@@ -77,7 +77,7 @@ enum { FLASH_DEFAULT, FLASH_MEMORY, FLASH_FILE };
 struct start_options {
     std::string board, rom, rp2350_rom, flash_file, usbip;
     int flash = FLASH_DEFAULT;
-    bool fast = false, trace = false, no_wifi = false;
+    bool fast = false, protection = false, trace = false, no_wifi = false;
     std::vector<access_point> aps;
     std::vector<std::string> forwards;
 
@@ -86,7 +86,7 @@ struct start_options {
     {
         return board == o.board && rom == o.rom && rp2350_rom == o.rp2350_rom && flash == o.flash &&
                flash_file == o.flash_file && usbip == o.usbip && fast == o.fast &&
-               trace == o.trace && no_wifi == o.no_wifi && named(aps) == named(o.aps) &&
+               protection == o.protection && trace == o.trace && no_wifi == o.no_wifi && named(aps) == named(o.aps) &&
                filled(forwards) == filled(o.forwards);
     }
 
@@ -170,6 +170,7 @@ start_options from_opts()
     if (o.usbip)
         s.usbip = o.usbip;
     s.fast = o.fast;
+    s.protection = o.protection;
     s.trace = o.trace;
     s.no_wifi = o.no_wifi;
     for (int i = 0; i < o.wifi_ap_count; i++) {
@@ -240,6 +241,8 @@ void remember_start_options(const start_options &was, const start_options &now)
         remember("usbip", now.usbip.empty() ? nullptr : now.usbip.c_str());
     if (now.fast != was.fast)
         remember_on("fast", now.fast);
+    if (now.protection != was.protection)
+        remember_on("protection", now.protection);
     if (now.trace != was.trace)
         remember_on("trace", now.trace);
     if (now.no_wifi != was.no_wifi)
@@ -271,6 +274,7 @@ void to_opts(const start_options &s)
     if (o.usbip)
         o.usb = true;
     o.fast = s.fast;
+    o.protection = s.protection;
     o.trace = s.trace;
     o.no_wifi = s.no_wifi;
     o.wifi_ap_count = 0;
@@ -1486,6 +1490,9 @@ void machine_tab()
         "usbip attach -r HOST -b 1-1: [ADDR:]PORT, 127.0.0.1 unless ADDR is given, * for all "
         "interfaces. It plugs the USB cable in.");
     ImGui::Checkbox("Instant SPI, I2C and UART transfers", &pending.fast);
+    ImGui::Checkbox("Enforce stack limits, privilege and the MPU", &pending.protection);
+    tip("As the RP2350 does. Firmware that uses them runs slower, nearly twice for some; without this "
+        "they are kept as set but not enforced.");
     ImGui::Checkbox("Log faults, unknown ROM calls and bus errors", &pending.trace);
 
     ImGui::SeparatorText("Now");
