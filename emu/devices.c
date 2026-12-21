@@ -128,7 +128,7 @@ void devices_spi_frame(chip_t *m, int bus, uint16_t mosi, int bits, uint16_t *mi
             continue;
         if (bits > 8) {
             uint8_t hi = d->xfer(d->ctx, (uint8_t)(mosi >> (bits - 8)));
-            uint8_t lo = d->xfer(d->ctx, (uint8_t)(mosi << (16 - bits) >> 8));
+            uint8_t lo = d->xfer(d->ctx, (uint8_t)(mosi << (16 - bits)));
             in &= (uint16_t)(((hi << 8) | lo) >> (16 - bits));
         } else {
             in &= d->xfer(d->ctx, (uint8_t)(mosi << (8 - bits)));
