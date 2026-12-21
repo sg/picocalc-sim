@@ -99,7 +99,11 @@ into BOOTSEL and an empty flash all lead to) runs in Non-secure state as on the 
 operating system enumerates it as the RP2350 Boot device and mounts its drive, onto which Flash UF2 then
 copies an image for the ROM to write (see [USB](#usb)). picocalc-sim's menu bar and title will indicate BOOTSEL
 while it runs, and F12 resets the board. The emulated chip becomes the "stepping" the ROM was built 
-for: an A2 with the A2 ROM, and an A3 with the A3 or A4 ROM, since A4 changed only the ROM.
+for: an A2 with the A2 ROM, and an A3 with the A3 or A4 ROM, since A4 changed only the ROM. So
+`--rp2350-rom A2` is how to try firmware on an A2, such as the Pimoroni Pico Plus 2 W boards
+that have one. The A2 has erratum RP2350-E9: a pin with its pull-down on and its input buffer
+enabled stays high once something has driven it high and let go, as the leakage of the buffer
+holds it at about 2.1 V against the pull-down; turning the buffer off lets it fall.
 
 ### uf2loader
 
@@ -809,7 +813,7 @@ comments. Headless runs ignore it, so scripts and CI see only their own options.
 | --- | --- |
 | `-b`, `--board NAME` | `pico2`, `pico2_w`, `pimoroni_pico_plus2_w`, `pimoroni_pico_plus2`, `pico` or `pico_w` |
 | `--rom FILE` | the RP2040 boot ROM, as an ELF file or a 16 KB image (see [RP2040 boards](#rp2040-boards)) |
-| `--rp2350-rom A4\|A2\|stand-in\|FILE` | the RP2350 boot ROM: Raspberry Pi's A4 (the default) or A2, built in, picocalc-sim's stand-in, or a file (see [RP2350 boot ROM](#rp2350-boot-rom)) |
+| `--rp2350-rom A4\|A2\|stand-in\|FILE` | the RP2350 boot ROM, which also makes the chip the stepping it was built for: Raspberry Pi's A4 (the default) or A2, built in, picocalc-sim's stand-in, or a file (see [RP2350 boot ROM](#rp2350-boot-rom)) |
 | `-f`, `--flash FILE` | flash image to use and keep |
 | `--watch` | in the window, flash the UF2 again whenever its file changes, as after a rebuild |
 | `-c`, `--card IMAGE` / `--no-card` | SD card image, or an empty slot |

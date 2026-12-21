@@ -130,8 +130,10 @@ static bool compute_level(chip_t *m, unsigned pin, bool *own)
         return g->ext_level;
     if (pad & PAD_PUE)
         return true;
+    // RP2350-E9: on the A2 a pad whose input buffer is on leaks enough current to hold a pin that
+    // was high at about 2.1 V, which the pull-down cannot bring down; with the buffer off it falls.
     if (pad & PAD_PDE)
-        return false;
+        return !m->rp2040 && !m->a3 && (pad & PAD_IE) && g->level;
     return g->level;
 }
 
