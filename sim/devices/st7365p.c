@@ -12,6 +12,9 @@
 
 #define MEM_W 320
 #define MEM_H 480
+// The shortest time chip select may be high between transfers. A PicoCalc whose driver left it
+// high for about 27 ns between commands showed almost nothing of what was drawn.
+#define T_CHW_PS 40000
 
 enum {
     CMD_NOP = 0x00,
@@ -70,6 +73,11 @@ struct st7365p {
     bool sleeping;
     bool display_on;
     uint16_t tfa, vsa, bfa, vsp;
+
+    // when chip select last went high, in picoseconds of emulated time, and whether the
+    // transfer under way began too soon after that and is being lost
+    uint64_t deselected_at;
+    bool lost, warned;
 
     uint32_t generation;
 };
@@ -293,7 +301,9 @@ static uint8_t lcd_xfer(void *ctx, uint8_t mosi)
     bool data = picocalc_sim_gpio_level(lcd->dc_pin);
     pthread_mutex_lock(&lcd->lock);
     uint8_t miso = 0xff;
-    if (!data)
+    if (lcd->lost)
+        ;
+    else if (!data)
         command(lcd, mosi);
     else if (lcd->reading)
         miso = read_byte(lcd);
@@ -304,16 +314,34 @@ static uint8_t lcd_xfer(void *ctx, uint8_t mosi)
 }
 
 // Raising CSX resets the serial interface mid-byte and ends a memory read; a write's command
-// state survives, which is why drivers may pulse CSX between parameters.
+// state survives, which is why drivers may pulse CSX between parameters. Lowering it again too
+// soon loses the transfer, and the data after it until a command, as the pixels after a lost
+// RAMWR were on the board.
 static void lcd_select(void *ctx, bool selected)
 {
     st7365p_t *lcd = ctx;
-    if (selected)
-        return;
+    uint64_t t = picocalc_sim_gpio_edge_time();
     pthread_mutex_lock(&lcd->lock);
-    lcd->have_hi = false;
-    lcd->nrgb = 0;
-    lcd->reading = false;
+    if (selected) {
+        uint64_t high = t - lcd->deselected_at;
+        if (lcd->deselected_at && t > lcd->deselected_at && high < T_CHW_PS) {
+            lcd->lost = true;
+            lcd->cmd = CMD_NOP;
+            lcd->nparams = 0;
+            if (!lcd->warned) {
+                lcd->warned = true;
+                picocalc_sim_log("LCD: chip select was high for %.1f ns, under the 40 ns the ST7365P needs, "
+                                 "so the transfer after it is lost (logged once)",
+                                 (double)high / 1000.0);
+            }
+        }
+    } else {
+        lcd->deselected_at = t;
+        lcd->lost = false;
+        lcd->have_hi = false;
+        lcd->nrgb = 0;
+        lcd->reading = false;
+    }
     pthread_mutex_unlock(&lcd->lock);
 }
 

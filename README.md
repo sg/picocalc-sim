@@ -1002,7 +1002,11 @@ number.
   common LCD driver) is recognised and run in bulk. The mainboard's ESP-PSRAM64H is modelled at its
   pins, SPI and QPI, answering 3.8 ns (rising) or 5.5 ns (falling) after the clock edge as a
   PicoCalc's did, and it logs a warning when firmware goes past the datasheet's clock limits
-  (33 MHz for `0x03`, 133 MHz, 84 MHz across a 1 KB page) or holds CE# low beyond 8 µs.
+  (33 MHz for `0x03`, 133 MHz, 84 MHz across a 1 KB page) or holds CE# low beyond 8 µs. The
+  LCD needs chip select high for at least 40 ns between transfers. A transfer that starts sooner is
+  lost, with the data after it until the next command, and the first such gap is logged. That is
+  what a PicoCalc did with a driver that left chip select high for about 27 ns between commands in
+  cached code: almost nothing it drew appeared.
 - **WiFi.** The SDK drives the CYW43439 over a half-duplex SPI from a PIO program, which is
   recognised and exchanges bits with the chip model directly. The model implements the gSPI bus
   registers and the backplane the radio firmware is downloaded into (the firmware in the UF2 is
