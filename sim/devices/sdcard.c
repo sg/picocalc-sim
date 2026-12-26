@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -20,6 +21,7 @@
 #define BLOCK 512
 #define OUT_MAX (BLOCK + 16)
 #define WRITE_BUSY_BYTES 16
+#define PAUSE_EVERY 100
 
 enum card_state { CARD_IDLE, CARD_READY };
 enum xfer_mode { MODE_COMMAND, MODE_MULTI_READ, MODE_WRITE_TOKEN, MODE_WRITE_DATA };
@@ -40,6 +42,13 @@ struct sdcard {
     uint8_t out[OUT_MAX];
     int out_len, out_pos;
     int busy_bytes;
+    // --card-busy: blocks written since the last long pause, and when the present one ends.
+    int since_pause;
+    uint64_t paused_until;
+
+    // CMD59 has the card check what is written; after a block it refuses, a multiple write
+    // takes no more until it is stopped.
+    bool crc_on, refused;
 
     enum xfer_mode mode;
     bool multi_write;
@@ -171,6 +180,7 @@ static void execute(sdcard_t *sd)
         sd->state = CARD_IDLE;
         sd->acmd41_tries = 0;
         sd->mode = MODE_COMMAND;
+        sd->crc_on = false;
         out_byte(sd, 0x01);
         break;
     case 1:
@@ -209,8 +219,11 @@ static void execute(sdcard_t *sd)
         out_byte(sd, r1(sd, 0));
         out_byte(sd, 0x00);
         break;
-    case 16:
     case 59:
+        sd->crc_on = arg & 1;
+        out_byte(sd, r1(sd, 0));
+        break;
+    case 16:
         out_byte(sd, r1(sd, 0));
         break;
     case 17:
@@ -237,6 +250,7 @@ static void execute(sdcard_t *sd)
         out_byte(sd, r1(sd, 0));
         sd->mode = MODE_WRITE_TOKEN;
         sd->multi_write = index == 25;
+        sd->refused = false;
         sd->next_block = arg;
         break;
     case 55:
@@ -261,7 +275,17 @@ static void write_data_byte(sdcard_t *sd, uint8_t mosi)
     sd->wbuf[sd->wpos++] = mosi;
     if (sd->wpos < BLOCK + 2)
         return;
-    bool ok = sd->next_block < sd->blocks &&
+    enum xfer_mode next = sd->multi_write ? MODE_WRITE_TOKEN : MODE_COMMAND;
+    if (sd->crc_on && !sd->refused && crc16(sd->wbuf, BLOCK) != (sd->wbuf[BLOCK] << 8 | sd->wbuf[BLOCK + 1])) {
+        picocalc_sim_log("SD card: block %u refused, as its CRC is wrong", (unsigned)sd->next_block);
+        sd->refused = true;
+        out_reset(sd);
+        // Data response token: 101 bad CRC.
+        out_byte(sd, 0xeb);
+        sd->mode = next;
+        return;
+    }
+    bool ok = !sd->refused && sd->next_block < sd->blocks &&
               pwrite(sd->fd, sd->wbuf, BLOCK, (int64_t)sd->next_block * BLOCK) == BLOCK;
     if (ok)
         sd->dbg_wrote = sd->next_block;
@@ -270,7 +294,13 @@ static void write_data_byte(sdcard_t *sd, uint8_t mosi)
     // Data response token: 010 accepted, 110 write error.
     out_byte(sd, ok ? 0xe5 : 0xed);
     sd->busy_bytes = WRITE_BUSY_BYTES;
-    sd->mode = sd->multi_write ? MODE_WRITE_TOKEN : MODE_COMMAND;
+    sd->mode = next;
+    if (ok && picocalc_sim_opts.card_busy_ms > 0 && ++sd->since_pause >= picocalc_sim_opts.card_busy_every) {
+        sd->since_pause = 0;
+        sd->paused_until = picocalc_sim_uptime_us() + (uint64_t)picocalc_sim_opts.card_busy_ms * 1000;
+        picocalc_sim_log("SD card: busy for %d ms after block %u", picocalc_sim_opts.card_busy_ms,
+                         (unsigned)sd->next_block - 1);
+    }
 }
 
 static uint8_t sd_xfer(void *ctx, uint8_t mosi)
@@ -286,6 +316,10 @@ static uint8_t sd_xfer(void *ctx, uint8_t mosi)
     sd->dbg_read = sd->dbg_wrote = -1;
     if (sd->out_pos < sd->out_len) {
         miso = sd->out[sd->out_pos++];
+    } else if (picocalc_sim_uptime_us() < sd->paused_until) {
+        // It hears nothing meanwhile, not even that it is to start again.
+        pthread_mutex_unlock(&sd->lock);
+        return 0x00;
     } else if (sd->busy_bytes > 0) {
         miso = 0x00;
         sd->busy_bytes--;
@@ -394,6 +428,9 @@ bool sdcard_insert(sdcard_t *sd, const char *image_path)
     sd->state = CARD_IDLE;
     sd->mode = MODE_COMMAND;
     sd->cmd_len = 0;
+    sd->crc_on = false;
+    sd->since_pause = 0;
+    sd->paused_until = 0;
     out_reset(sd);
     pthread_mutex_unlock(&sd->lock);
     if (sd->detect_pin >= 0)
@@ -413,6 +450,16 @@ void sdcard_eject(sdcard_t *sd)
     pthread_mutex_unlock(&sd->lock);
     if (sd->detect_pin >= 0)
         picocalc_sim_gpio_drive_input((unsigned)sd->detect_pin, -1);
+}
+
+bool sdcard_parse_busy(const char *text)
+{
+    int ms, every = PAUSE_EVERY, used = 0;
+    if (sscanf(text, "%d%n:%d%n", &ms, &used, &every, &used) < 1 || text[used] || ms < 0 || ms > 60000 || every < 1)
+        return false;
+    picocalc_sim_opts.card_busy_ms = ms;
+    picocalc_sim_opts.card_busy_every = every;
+    return true;
 }
 
 void sdcard_flush(sdcard_t *sd)

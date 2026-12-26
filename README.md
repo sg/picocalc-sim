@@ -799,7 +799,7 @@ The keys are `board`, `rom`, `rp2350-rom` (`A4`, `A2`, `stand-in` or a file), `f
 `none` or `default`), `card` (an image or `none`), `fast`, `protection`, `unthrottled`, `trace`, `console`,
 `no-wifi`, `wifi-ap` and `forward` (repeated for each), `usb`, `terminal` (`usb`, `uart0`, `uart1`
 or `off`), `usbip`, `uart0-tcp`, `uart1-tcp`, `gdb`, `watch`, `battery`, `charging`, `battery-life`,
-`volume`, `mute`, `scale`, `screen-only`, `always-on-top`, `lcd-warn-only`, `kbd-firmware` and
+`volume`, `mute`, `scale`, `screen-only`, `always-on-top`, `lcd-warn-only`, `kbd-firmware`, `card-busy` and
 `screenshot-dir`; switches take `on`
 or `off`. An option given on the command line wins for that run and is not written to the file
 unless it is then changed in the window; the board is the exception, as the one last run is always
@@ -818,6 +818,7 @@ comments. Headless runs ignore it, so scripts and CI see only their own options.
 | `-f`, `--flash FILE` | flash image to use and keep |
 | `--watch` | in the window, flash the UF2 again whenever its file changes, as after a rebuild |
 | `-c`, `--card IMAGE` / `--no-card` | SD card image, or an empty slot |
+| `--card-busy MS[:EVERY]` | have the card busy for MS milliseconds of emulated time after every EVERY blocks written (default 100) |
 | `--console` | print UART0 output, as a serial adapter on the PicoCalc's header would show |
 | `--fast` | SPI, I2C and UART transfers complete instantly |
 | `--protection` | enforce the RP2350's stack limits, privilege and MPUs (see [How it works](#how-it-works)), which slows firmware that uses them |
@@ -1011,7 +1012,10 @@ number.
   lost, with the data after it until the next command, and the first such gap is logged. That is
   what a PicoCalc did with a driver that left chip select high for about 27 ns between commands in
   cached code: almost nothing it drew appeared. The emulated time of a gap this short is an estimate,
-  so `--lcd-warn-only` keeps the transfer and only logs the gap.
+  so `--lcd-warn-only` keeps the transfer and only logs the gap. The SD card refuses a block whose
+  CRC is wrong once CMD59 has turned checking on, and logs it. It finishes writing a block almost at
+  once, where a real card now and then takes far longer; `--card-busy` has it do so, and it then
+  ignores everything sent until it is done.
 - **Keyboard controller.** Every firmware sends a key that stays down again on the first scan
   (every 20 ms) after 300 ms and every 120 ms after that, as pressed for keys that type (letters,
   digits, Enter, Tab, Del, Backspace and the arrows) and as held for the rest, modifiers included;

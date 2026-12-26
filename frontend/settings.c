@@ -7,6 +7,7 @@
 #include <windows.h>
 #endif
 
+#include "picocalc-sim/devices.h"
 #include "picocalc-sim/frontend.h"
 #include "picocalc-sim/sim.h"
 
@@ -28,7 +29,7 @@ static const char *const known[] = {
     "console", "no-wifi", "wifi-ap",    "usb",   "terminal",     "usbip", "forward",     "battery",
     "charging", "volume", "mute",       "scale", "screenshot-dir", "uart0-tcp", "uart1-tcp", "watch",
     "battery-life", "screen-only", "always-on-top", "gdb", "protection",
-    "lcd-warn-only", "kbd-firmware",
+    "lcd-warn-only", "kbd-firmware", "card-busy",
 };
 
 static bool is_known(const char *key)
@@ -148,6 +149,10 @@ static void apply(const char *key, const char *v)
         parse_bool(key, v, &o->protection);
     else if (!strcmp(key, "kbd-firmware"))
         o->kbd_firmware = *v && strcmp(v, "default") != 0 ? copy(v) : NULL;
+    else if (!strcmp(key, "card-busy")) {
+        if (!sdcard_parse_busy(v))
+            picocalc_sim_log("%s: card-busy should be MS[:EVERY], with MS up to 60000, not '%s'", path, v);
+    }
     else if (!strcmp(key, "lcd-warn-only"))
         parse_bool(key, v, &o->lcd_warn_only);
     else if (!strcmp(key, "unthrottled"))

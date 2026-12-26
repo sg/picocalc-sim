@@ -60,6 +60,8 @@ bool sdcard_insert(sdcard_t *sd, const char *image_path);
 void sdcard_eject(sdcard_t *sd);
 void sdcard_flush(sdcard_t *sd);
 bool sdcard_present(sdcard_t *sd);
+// Takes MS[:EVERY] into picocalc_sim_opts, as --card-busy does; false if it is not that.
+bool sdcard_parse_busy(const char *text);
 // Closes the image without the card-detect pin seeing it leave.
 void sdcard_destroy(sdcard_t *sd);
 

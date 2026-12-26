@@ -41,6 +41,8 @@ typedef struct picocalc_sim_options {
     // The keyboard controller's firmware, as --kbd-firmware takes it; NULL for 1.6.
     const char *kbd_firmware;
     const char *card_path;
+    // How long the SD card is busy for after every so many blocks written to it; 0 ms for never.
+    int card_busy_ms, card_busy_every;
     const char *uf2_path;
     // An ELF file whose names the debugger uses for the firmware, as for an app a loader flashes.
     const char *symbols_path;

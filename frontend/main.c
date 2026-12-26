@@ -43,6 +43,9 @@ static void usage(const char *argv0)
            "  -c, --card IMAGE       SD card image (default ~/.local/share/picocalc-sim/sd.img if it\n"
            "                         exists)\n"
            "      --no-card          start with the card slot empty\n"
+           "      --card-busy MS[:EVERY]\n"
+           "                         have the card busy for MS milliseconds of emulated time after\n"
+           "                         every EVERY blocks written (default 100), as some cards are\n"
            "      --headless         no window; use with --script and screenshots\n"
            "  -s, --script FILE      drive the keyboard from FILE (see frontend/script.c)\n"
            "  -t, --timeout SECONDS  quit after this long\n"
@@ -147,6 +150,7 @@ int main(int argc, char **argv)
         OPT_PROTECTION,
         OPT_LCD_WARN_ONLY,
         OPT_KBD_FIRMWARE,
+        OPT_CARD_BUSY,
         OPT_UNTHROTTLED,
         OPT_CONSOLE,
         OPT_BATTERY,
@@ -194,6 +198,7 @@ int main(int argc, char **argv)
         {"protection", no_argument, NULL, OPT_PROTECTION},
         {"lcd-warn-only", no_argument, NULL, OPT_LCD_WARN_ONLY},
         {"kbd-firmware", required_argument, NULL, OPT_KBD_FIRMWARE},
+        {"card-busy", required_argument, NULL, OPT_CARD_BUSY},
         {"unthrottled", no_argument, NULL, OPT_UNTHROTTLED},
         {"console", no_argument, NULL, OPT_CONSOLE},
         {"battery", required_argument, NULL, OPT_BATTERY},
@@ -256,6 +261,12 @@ int main(int argc, char **argv)
                 return 2;
             }
             picocalc_sim_opts.kbd_firmware = optarg;
+            break;
+        case OPT_CARD_BUSY:
+            if (!sdcard_parse_busy(optarg)) {
+                fprintf(stderr, "--card-busy takes MS[:EVERY], with MS up to 60000, not '%s'\n", optarg);
+                return 2;
+            }
             break;
         case OPT_UNTHROTTLED: picocalc_sim_opts.unthrottled = true; break;
         case OPT_CONSOLE: picocalc_sim_opts.console = true; break;
